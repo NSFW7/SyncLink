@@ -1,0 +1,365 @@
+# SyncLink Synchronization Protocol (v1)
+
+This document is the contract for the future Android application. It describes
+the shared data structures, the JSON message envelope and the versioning rules
+that must be implemented identically on every device. The desktop application
+uses the same structures from `shared/models.py` and `shared/protocol.py`.
+
+**Transport status:** protocol version 1 now includes the local-network
+transport used by milestone 2 (TCP service, UDP discovery, pairing and chunked
+transfers). The original two-local-folder simulation is still supported and
+uses the same data structures. The Android client can implement this wire
+format without changing the data model.
+
+## 1. Terminology
+
+| Term | Meaning |
+| --- | --- |
+| Pair | Two roots representing one Laptop folder and one Other Device folder. |
+| Side | One device within a pair: `laptop` or `other`. |
+| rel_path | POSIX-style path relative to a root. Forward slashes only. |
+| Hash | Lowercase hex SHA-256 of file bytes. |
+| Ancestor | Last hash both sides agreed on for a given rel_path. |
+| Version | Monotonic integer counter for a file's content history. |
+| Tombstone | Persistent record that a file was deleted on one side. |
+| Conflict | Unresolved divergence that requires a user decision. |
+
+## 2. Envelope
+
+Every message is a UTF-8 JSON object with these fields (order irrelevant):
+
+```json
+{
+  "type": "delta",
+  "sender": "laptop",
+  "device_id": "laptop-01",
+  "pair_id": "pair-uuid",
+  "payload": {},
+  "protocol_version": 1,
+  "created_at": "2026-12-05T00:00:00Z",
+  "message_id": "laptop-01-2026-12-05T00:00:00Z"
+}
+```
+
+Validation rules:
+
+- `protocol_version` must equal `1`; otherwise reject the message.
+- `type`, `sender`, `device_id` and `pair_id` are required and non-empty.
+- Timestamps are ISO-8601 in UTC with a `Z` suffix.
+- Unknown message types must be ignored with a warning, never treated as data.
+
+## 3. Message types and payloads
+
+| `type` | Payload | Purpose |
+| --- | --- | --- |
+| `snapshot` | `{ "files": [FileInfo, ...] }` | Full inventory of one side. |
+| `delta` | `{ "rel_path", "sha256", "size", "version", "ancestor_hash" }` | Announce one changed file. |
+| `transfer` | `{ "rel_path", "sha256", "size", "transfer_id" }` | Request/acknowledge file bytes. |
+| `conflict` | `{ "conflict": Conflict }` | Announce a divergence; never an overwrite. |
+| `resolution` | `{ "conflict_id", "action", "new_path"?, "source"? }` | User's chosen resolution. |
+| `tombstone` | `{ "rel_path", "sha256", "deleted_at" }` | Announce a deletion. |
+| `ack` | `{ "message_id", "status", "detail"? }` | Acknowledge a message. |
+| `hello` | `{ "device": DeviceInfo }` | Plaintext first frame on a TCP connection. |
+| `hello_ack` | `{ "challenge", "device": DeviceInfo }` | Server's one-time 32-byte challenge (base64url). |
+| `pair_request` | `{ "device", "mac", "client_share" }` | Pairing proof: HMAC-SHA256(code, challenge) and X25519 share. |
+| `pair_approve` | `{ "server_share", "signature", "device" }` | Approval, signed X25519 share. |
+| `auth` | `{ "device", "signature", "client_share" }` | Ed25519 signature over challenge + server device id. |
+| `auth_ack` | `{ "server_share", "signature", "device" }` | Authenticated session confirmation. |
+| `inventory_request` | `{ "pair_name"? }` | Ask for peer's file inventory for `pair_id`. |
+| `inventory` | `{ "pair_id", "files": [FileInfo] }` | Peer's inventory response. |
+| `file_request` | `{ "rel_path", "expected_hash", "offset", "transfer_id", "pair_name"? }` | Request a chunked download. |
+| `file_chunk` | `{ "transfer_id", "offset", "data", "final"?, "hash"?, "size"? }` | Base64url chunk; final chunk carries full-file hash/size. |
+| `file_put` | `{ "rel_path", "expected_hash", "size", "transfer_id", "pair_name"? }` | Begin a chunked upload; response may request resume. |
+| `file_copy` | `{ "rel_path", "target_rel", "expected_hash", "pair_name"? }` | Peer-side duplicate (used by Keep Both). |
+| `file_ack` | `{ "status", "transfer_id"?, "hash"?, "offset"?, "size"? }` | Upload/copy/quarantine acknowledgement. |
+| `quarantine` | `{ "rel_path", "pair_name"? }` | Move peer file into `.synclink/quarantine`. |
+| `ping` / `pong` / `goodbye` / `error` | `{}` / `{ "detail" }` | Liveness, shutdown and rejection. |
+
+## 4. Shared data structures
+
+All fields are mandatory unless marked optional. JSON keys use the exact names
+shown here.
+
+### FileInfo (a scanned file)
+
+```json
+{
+  "rel_path": "docs/report.txt",
+  "size": 1420,
+  "mtime_ns": 1764897600000000000,
+  "sha256": "64 lowercase hex chars",
+  "modified_at": "2026-12-05T00:00:00Z"
+}
+```
+
+`mtime_ns` and `modified_at` are informational only.
+
+### FileVersion (persisted state of one side)
+
+```json
+{
+  "pair_id": "pair-uuid",
+  "rel_path": "docs/report.txt",
+  "side": "laptop",
+  "sha256": "hash",
+  "size": 1420,
+  "mtime_ns": 1764897600000000000,
+  "version": 3,
+  "ancestor_hash": "hash agreed by both sides",
+  "ancestor_version": 2,
+  "deleted_at": null
+}
+```
+
+`deleted_at` is `null` while the file exists and an ISO timestamp after a
+deletion has been detected. Both sides of a pair must share the same
+`ancestor_hash` once synchronization succeeds.
+
+### SideSnapshot (conflict view of one side)
+
+```json
+{
+  "device": "laptop",
+  "exists": true,
+  "sha256": "hash",
+  "size": 1420,
+  "modified_at": "2026-12-05T00:00:00Z",
+  "version": 3
+}
+```
+
+### Conflict
+
+```json
+{
+  "id": "conflict-uuid",
+  "pair_id": "pair-uuid",
+  "rel_path": "docs/report.txt",
+  "kind": "modify_modify",
+  "created_at": "2026-12-05T00:00:00Z",
+  "laptop": { "device": "laptop", "exists": true, "sha256": "hash", "size": 10, "modified_at": "...", "version": 3 },
+  "other": { "device": "other", "exists": true, "sha256": "hash", "size": 12, "modified_at": "...", "version": 4 },
+  "ancestor_hash": "hash",
+  "source_device": "laptop",
+  "resolution": null,
+  "details": {}
+}
+```
+
+`kind` is `modify_modify` or `delete_laptop` / `delete_other`. `resolution` is
+`null` while open. `source_device` is informational (the most recently modified
+side, or the side where deletion occurred).
+
+### Tombstone
+
+```json
+{
+  "id": "tombstone-uuid",
+  "pair_id": "pair-uuid",
+  "rel_path": "docs/report.txt",
+  "side": "other",
+  "sha256": "hash at deletion",
+  "size": 1420,
+  "deleted_at": "2026-12-05T00:00:00Z",
+  "resolved_at": null
+}
+```
+
+### ChangeRecord, SyncReport, Settings
+
+`ChangeRecord`: `{id, pair_id, rel_path, change_type, side, sha256, created_at, status}`.
+
+`SyncReport`: `{pair_id, pair_name, started_at, finished_at, created, modified,
+transferred, deleted, conflicts, errors, skipped, status}`.
+
+`Settings`: `{auto_sync, conflict_policy, startup_minimized, log_level,
+poll_interval, max_folders}`. `conflict_policy` is one of `ask`,
+`keep_laptop`, `keep_other`, `keep_both`; default is `ask`.
+
+## 5. Versioning and detection algorithm
+
+For each `rel_path` in the union of both inventories, persisted states and open
+tombstones:
+
+1. **Neither side has the file.** If both states are already marked deleted,
+   do nothing. If they were live, mark both deleted and log the event.
+2. **One side has the file.**
+   - If the missing side has an open tombstone or a `deleted_at` state, do
+     nothing: the deletion is waiting for confirmation.
+   - If the missing side has a live state, record a deletion: set `deleted_at`,
+     write a tombstone, create a deletion conflict and leave the survivor
+     untouched.
+   - Otherwise this is a new file: copy it to the missing side, verify the
+     hash, and set both sides to the same hash at version 1.
+3. **Both sides have the file.**
+   - Identical hashes: make sure both states share one ancestor (and clear any
+     stale deletion flag); no transfer.
+   - Different hashes: let `ancestor` be the shared `ancestor_hash`.
+     - Only Laptop changed (`hash != ancestor`): copy Laptop → Other.
+     - Only Other changed: copy Other → Laptop.
+     - Both changed, or no shared ancestor: create a `modify_modify` conflict.
+   - A side whose hash equals the ancestor is considered unchanged regardless
+     of its timestamp. Timestamps are never used to pick a winner.
+
+After a successful transfer, both sides' `sha256`, `size`, `mtime_ns` and
+`ancestor_hash` are set to the verified values and `version` is incremented.
+Re-running the same sync therefore reports zero changes (idempotency).
+
+## 6. Conflict resolution contract
+
+Only the user can resolve a conflict. The default policy is `ask`.
+
+| Action | Required behaviour |
+| --- | --- |
+| `keep_laptop` | Quarantine the existing Other version, then copy Laptop bytes to Other with verification. |
+| `keep_other` | Quarantine the existing Laptop version, then copy Other bytes to Laptop with verification. |
+| `keep_both` | Write both versions under unique suffixed names to **both** sides; quarantine originals on both sides. |
+| `rename` | Validate the new relative path; write the chosen source version to both sides under that name; quarantine originals. |
+
+Displaced bytes must never be unlinked. They are moved to
+`<root>/.synclink/quarantine/<uuid>_<filename>`, which is excluded from scans.
+A resolution marks the conflict resolved, clears pending work and writes a
+history event.
+
+## 7. Deletion contract
+
+Deletions are proposals, not commands:
+
+1. Record a tombstone with the last known hash and deletion time.
+2. Keep the surviving copy byte-for-byte.
+3. Create a deletion conflict visible to the user.
+4. On **confirm**: quarantine the survivor, resolve the tombstone and conflict.
+5. On **decline**: re-create the deleted file from the survivor with hash
+   verification, re-baseline both sides and resolve the tombstone and conflict.
+
+A mass deletion above the configured threshold pauses the pair and logs a
+warning; no surviving copy is removed.
+
+## 8. Transfer safety sequence (all platforms)
+
+1. Validate `rel_path` (no absolute paths, `..`, drive prefixes, NUL bytes,
+   reserved Windows names, backslashes or internal `.synclink` components).
+2. Refuse symlinked files or symlinked parent directories.
+3. Create a unique temporary file beside the destination and journal the
+   transfer as `inflight` in SQLite.
+4. Stream source bytes into the temporary file while computing SHA-256.
+5. Compare with the expected hash. On mismatch: delete the temporary file,
+   mark the transfer `failed`, and leave the destination untouched.
+6. Atomically replace the destination (`os.replace` / `MoveFileEx` semantics).
+7. Mark the transfer `completed` and re-verify the destination after the copy.
+8. On startup, clean leftover temporary files from `inflight` rows, mark them
+   failed and let the next sync re-plan from scratch.
+
+## 9. Local network transport (milestone 2)
+
+### 9.1 Framing
+
+Every TCP frame is:
+
+```
+[4-byte big-endian length][UTF-8 JSON object]
+```
+
+Maximum frame size is 8 MiB. Chunks are 64 KiB encoded as base64url strings.
+`shared/network_protocol.py` implements `pack_frame`, `unpack_frame`,
+`read_frame` and `write_frame`; Android must use the same 4-byte prefix.
+
+`DeviceInfo` is the shared identity record:
+
+```json
+{
+  "device_id": "persistent uuid hex",
+  "name": "Laptop",
+  "port": 47821,
+  "protocol_version": 1,
+  "public_key": "base64url Ed25519 raw public key (32 bytes)",
+  "address": "IP from which an advertisement was received",
+  "last_seen": "2026-12-05T00:00:00Z"
+}
+```
+
+### 9.2 Discovery (UDP)
+
+* Port 47822, broadcast to `255.255.255.255`.
+* Advertisement every 3 seconds: `{"kind":"synclink-advertise","device":DeviceInfo}`.
+* Entries expire after 10 seconds of silence; duplicates are keyed by
+  `device_id`.
+* Discovery is informational only and is never proof of trust. Manual IP/port
+  entry must remain available because broadcast is frequently blocked by
+  routers, guest Wi-Fi and phone hotspots.
+
+### 9.3 Pairing and authentication
+
+1. Server generates a random one-time code (about 144 bits) with a CSPRNG.
+   It is displayed to the user and never logged or stored in the database.
+2. Client opens TCP, sends `hello`. Server replies `hello_ack` with a fresh
+   32-byte random challenge and its `DeviceInfo`.
+3. First connection: client sends `pair_request` with
+   `mac = base64url(HMAC-SHA256(code, challenge))` and its X25519 ephemeral
+   share. Server verifies with `constant-time` comparison, stores the client's
+   Ed25519 public key as trusted, and replies `pair_approve` signed over
+   `challenge || client_share`.
+4. Subsequent connections: client sends `auth` with
+   `signature = Ed25519_sign(challenge || server_device_id)`, server verifies
+   against the stored public key and replies `auth_ack`.
+5. Challenges are single-use. Encrypted frames carry a strict sequence number
+   as AEAD associated data; replays and reordering are rejected.
+
+No file bytes are exchanged before this completes. The pairing code is never
+transmitted; only its MAC over a fresh challenge is sent.
+
+### 9.4 Encrypted sessions
+
+* Ephemeral X25519 key exchange on each connection.
+* HKDF-SHA256 over the shared secret with a salt derived from both sorted
+  base64url shares, info `synclink-v1-session`, 32-byte output.
+* AES-256-GCM with a 12-byte counter nonce derived from the frame sequence
+  number; associated data is `synclink:<seq>`.
+* After `pair_approve` / `auth_ack`, every frame body is replaced by
+  `{"iv": base64url, "ct": base64url, "seq": int}` where the plaintext is the
+  original message JSON.
+* Recommended libraries: `cryptography` (Python), Tink/Conscrypt/JCA (Android).
+  Do not implement the primitives manually.
+
+### 9.5 File transfer and recovery
+
+* **Download:** `file_request` → one or more `file_chunk` frames; the final
+  chunk includes the full SHA-256 and size. Receiver writes chunks to a
+  temporary file, hashes it, and installs it atomically.
+* **Upload:** `file_put` → server replies `file_ack` with `status: ready` and
+  offset 0, or `status: resume` with the acknowledged byte offset. Client sends
+  `file_chunk` frames from that offset. Server stages bytes in
+  `.synclink/incoming/<transfer_id>.part`, verifies SHA-256 and only then
+  atomically replaces the destination. It replies with a final `file_ack`.
+* **Interruption:** if the connection dies, the partial file and its transfer
+  row remain. Reconnect and repeat `file_put` with the same `transfer_id` to
+  resume. A hash mismatch leaves the destination untouched.
+* **Keep Both:** `file_copy` duplicates a file on the peer side, with the same
+  hash verification, so suffixed versions exist on both devices.
+* **Deletion:** `quarantine` moves a file into `.synclink/quarantine`; it never
+  unlinks. Deletion confirmation logic stays in the engine on each device.
+
+### 9.6 Connection states
+
+`disconnected`, `discovering`, `device_found`, `pairing_required`,
+`connected`, `syncing`, `synced`, `connection_lost`, `error`.
+
+### 9.7 Android implementation checklist
+
+- [ ] Implement the dataclasses and JSON field names above (Kotlin data classes
+      or a shared code generator).
+- [ ] Enforce `protocol_version == 1` on decode; reject unknown versions.
+- [ ] Store pair metadata, file states, tombstones and conflicts in a local
+      SQLite database with the same semantics.
+- [ ] Use SHA-256 and common ancestors for change detection; treat mtime as
+      display metadata only.
+- [ ] Implement the user-facing conflict actions with quarantine, never
+      unlink.
+- [ ] Implement deletion confirmation and restore-from-survivor.
+- [ ] Use atomic writes (`Context.rename`/`Files.move(ATOMIC_MOVE)`) and verify
+      hashes before replacing a destination.
+- [ ] Persist unresolved conflicts across app restarts.
+- [ ] Implement sections 9.1–9.5: framing, UDP discovery, one-time pairing,
+      X25519 + HKDF + AES-GCM sessions, chunked verified transfers and resume.
+- [ ] Test against the desktop service on the same Wi-Fi and on a real phone
+      hotspot with manual IP fallback.

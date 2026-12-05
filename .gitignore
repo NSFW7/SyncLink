@@ -1,0 +1,52 @@
+# Environments
+.venv/
+venv/
+env/
+.venv*/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Application data (never commit user files or metadata)
+data/
+data/*.db
+data/*.db-*
+data/*.log
+data/*.log.*
+data/*.sqlite
+data/*.sqlite3
+data/*.key
+data/*.pem
+data/*.crt
+
+# Keys / secrets / pairing artifacts (never commit)
+identity.key
+*.key
+*.pem
+*.crt
+*.p12
+*.pfx
+*.secret
+*.secrets
+.pairing*
+pairing_code*
+pairing-code*
+synclink.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Packaging
+build/
+dist/
+*.spec
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
