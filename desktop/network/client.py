@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import socket
 import threading
 from pathlib import Path
@@ -14,6 +13,7 @@ from shared.constants import (
     MSG_AUTH_ACK,
     MSG_ERROR,
     MSG_FILE_ACK,
+    MSG_FILE_CANCEL,
     MSG_FILE_CHUNK,
     MSG_FILE_COPY,
     MSG_FILE_PUT,
@@ -23,6 +23,7 @@ from shared.constants import (
     MSG_INVENTORY,
     MSG_INVENTORY_REQUEST,
     MSG_PAIR_APPROVE,
+    MSG_PAIR_LIST,
     MSG_PAIR_REQUEST,
     MSG_PING,
     MSG_QUARANTINE,
@@ -200,6 +201,29 @@ class PeerConnection:
             "files": files_from_payload(response.payload),
         }
 
+    def pairs(self) -> list[dict[str, Any]]:
+        """List folder pairs advertised by the authenticated peer."""
+        response = self.request(
+            make_message(MSG_PAIR_LIST, self.local_info.device_id, "manual", {}),
+            MSG_PAIR_LIST,
+        )
+        pairs = response.payload.get("pairs") or []
+        return [dict(pair) for pair in pairs if isinstance(pair, dict)]
+
+    def cancel(self, pair_id: str, transfer_id: str) -> None:
+        """Cancel an in-flight upload on the peer and discard its partial file."""
+        response = self.request(
+            make_message(
+                MSG_FILE_CANCEL,
+                self.local_info.device_id,
+                pair_id,
+                {"transfer_id": transfer_id},
+            ),
+            MSG_FILE_ACK,
+        )
+        if str(response.payload.get("status")) != "cancelled":
+            raise PeerError("remote cancellation was not acknowledged")
+
     def download(
         self,
         pair_id: str,
@@ -208,10 +232,19 @@ class PeerConnection:
         transfer_id: str,
         temp_path: Path,
         pair_name: str = "",
+        offset: int = 0,
     ) -> str:
-        """Receive a file into ``temp_path`` and verify its SHA-256."""
+        """Receive a file into ``temp_path`` and verify its SHA-256.
+
+        ``offset`` supports resuming into an existing partial file whose length
+        is exactly ``offset`` bytes.
+        """
         from ..hashing import is_valid_hash, sha256_file
 
+        if offset < 0:
+            raise PeerError("invalid download offset")
+        if offset and (not temp_path.exists() or temp_path.stat().st_size != offset):
+            raise PeerError("partial download does not match resume offset")
         self._send(
             make_message(
                 MSG_FILE_REQUEST,
@@ -220,24 +253,28 @@ class PeerConnection:
                 {
                     "rel_path": rel_path,
                     "expected_hash": expected_hash,
-                    "offset": 0,
+                    "offset": offset,
                     "transfer_id": transfer_id,
                     "pair_name": pair_name,
                 },
             )
         )
         temp_path.parent.mkdir(parents=True, exist_ok=True)
-        received = 0
+        received = offset
         digest: str | None = None
-        with temp_path.open("wb") as handle:
+        mode = "r+b" if offset else "wb"
+        with temp_path.open(mode) as handle:
+            handle.seek(offset)
             while True:
                 frame = self._read()
                 if frame.type != MSG_FILE_CHUNK:
                     raise PeerError(f"unexpected transfer frame: {frame.type}")
-                offset = int(frame.payload.get("offset") or 0)
-                if offset != received:
+                if str(frame.payload.get("transfer_id") or transfer_id) != transfer_id:
+                    raise PeerError("download chunk has wrong transfer id")
+                chunk_offset = int(frame.payload.get("offset") or 0)
+                if chunk_offset != received:
                     raise PeerError("out-of-order file chunk")
-                data = base64.urlsafe_b64decode(str(frame.payload.get("data") or ""))
+                data = unb64(str(frame.payload.get("data") or ""))
                 handle.write(data)
                 handle.flush()
                 received += len(data)
@@ -246,6 +283,9 @@ class PeerConnection:
                     break
         actual = sha256_file(temp_path)
         if not digest or not is_valid_hash(digest) or actual != digest:
+            temp_path.unlink(missing_ok=True)
+            raise PeerError("downloaded file failed SHA-256 verification")
+        if expected_hash and actual != expected_hash:
             temp_path.unlink(missing_ok=True)
             raise PeerError("downloaded file failed SHA-256 verification")
         return actual
@@ -284,39 +324,41 @@ class PeerConnection:
         if ack.type == MSG_ERROR:
             raise PeerError(str(ack.payload.get("detail") or "upload rejected"))
         offset = int(ack.payload.get("offset") or 0)
-        blocks: list[tuple[int, bytes]] = []
         with source.open("rb") as handle:
             handle.seek(offset)
-            while True:
-                block = handle.read(64 * 1024)
-                if not block:
-                    break
-                blocks.append((offset, block))
-                offset += len(block)
-        for index, (block_offset, block) in enumerate(blocks):
-            final = index == len(blocks) - 1
-            self._send(
-                make_message(
-                    MSG_FILE_CHUNK,
-                    self.local_info.device_id,
-                    pair_id,
-                    {
-                        "transfer_id": transfer_id,
-                        "offset": block_offset,
-                        "data": b64(block),
-                        "final": final,
-                    },
+            pending = handle.read(64 * 1024)
+            if not pending:
+                self._send(
+                    make_message(
+                        MSG_FILE_CHUNK,
+                        self.local_info.device_id,
+                        pair_id,
+                        {
+                            "transfer_id": transfer_id,
+                            "offset": offset,
+                            "data": b64(b""),
+                            "final": True,
+                        },
+                    )
                 )
-            )
-        if not blocks:
-            self._send(
-                make_message(
-                    MSG_FILE_CHUNK,
-                    self.local_info.device_id,
-                    pair_id,
-                    {"transfer_id": transfer_id, "offset": offset, "data": b64(b""), "final": True},
-                )
-            )
+            else:
+                while pending:
+                    block = pending
+                    pending = handle.read(64 * 1024)
+                    self._send(
+                        make_message(
+                            MSG_FILE_CHUNK,
+                            self.local_info.device_id,
+                            pair_id,
+                            {
+                                "transfer_id": transfer_id,
+                                "offset": offset,
+                                "data": b64(block),
+                                "final": not pending,
+                            },
+                        )
+                    )
+                    offset += len(block)
         result = self.wait_for(MSG_FILE_ACK)
         if str(result.payload.get("status")) != "ok":
             raise PeerError("peer did not acknowledge the file")

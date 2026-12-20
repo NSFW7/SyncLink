@@ -1,0 +1,63 @@
+name: Bug report
+description: Report a problem with SyncLink (never include pairing codes, keys, or private file contents)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please redact pairing codes, private keys, and personal paths/file names from logs and screenshots.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Android app
+        - Desktop GUI
+        - Headless desktop server (--serve)
+        - Pairing / connection
+        - File transfer (upload/download)
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps, including which folder pair you selected and file sizes involved.
+      placeholder: |
+        1. Started desktop with --serve on port 47821
+        2. Connected Android over hotspot without a code (trusted device)
+        3. Started a download and cancelled it
+        4. Observed ...
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions and devices
+      description: SyncLink version/commit, Android version and model, desktop OS and Python version.
+      placeholder: "e.g. 0.5.0; Galaxy S7 Android 8.0; Kali Linux, Python 3.14"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / screenshots (redacted)
+      description: Desktop log lines or app state (e.g. “Interrupted at 16%”). Remove codes, keys, IPs beyond the subnet, and personal file names.
+    validations:
+      required: false
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      validations:
+        required: false

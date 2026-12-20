@@ -9,9 +9,11 @@ all authenticated traffic after pairing.  Pairing codes are generated with
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import hmac
 import json
+import re
 import secrets
 from pathlib import Path
 from typing import Any
@@ -38,12 +40,33 @@ class SecurityError(Exception):
     """Authentication, replay or decryption failure."""
 
 
+_B64URL_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
+
+
 def b64(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).decode("ascii")
+    """Encode bytes as canonical, unpadded Base64URL (Android wire format)."""
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
 def unb64(value: str) -> bytes:
-    return base64.urlsafe_b64decode(value.encode("ascii"))
+    """Decode padded or unpadded Base64URL, rejecting malformed input."""
+    text = str(value)
+    if not text:
+        return b""
+    stripped = text.rstrip("=")
+    if (
+        not stripped
+        or "=" in stripped
+        or len(text) - len(stripped) > 2
+        or len(stripped) % 4 == 1
+        or _B64URL_PATTERN.fullmatch(stripped) is None
+    ):
+        raise ValueError("invalid Base64URL value")
+    padded = stripped + "=" * (-len(stripped) % 4)
+    try:
+        return base64.urlsafe_b64decode(padded.encode("ascii"))
+    except (binascii.Error, ValueError, UnicodeEncodeError) as exc:
+        raise ValueError("invalid Base64URL value") from exc
 
 
 def generate_pairing_code() -> str:
@@ -61,7 +84,10 @@ def verify_pairing_mac(
     code: str, challenge: bytes, client_share: str, presented: str
 ) -> bool:
     expected = pairing_mac(code, challenge, client_share)
-    return hmac.compare_digest(expected, str(presented))
+    try:
+        return hmac.compare_digest(unb64(expected), unb64(str(presented)))
+    except (ValueError, TypeError):
+        return False
 
 
 class Identity:
@@ -145,7 +171,10 @@ class SessionCipher:
         except (ValueError, TypeError) as exc:
             raise SecurityError("invalid ephemeral key share") from exc
         peer_share_text = b64(peer_share)
-        salt = hashlib.sha256("|".join(sorted((local_share, peer_share_text))).encode("ascii")).digest()
+        local_share_text = b64(unb64(local_share))
+        salt = hashlib.sha256(
+            "|".join(sorted((local_share_text, peer_share_text))).encode("ascii")
+        ).digest()
         self.key = HKDF(
             algorithm=hashes.SHA256(),
             length=32,

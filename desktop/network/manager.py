@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import threading
 import uuid
 from pathlib import Path
@@ -24,10 +25,20 @@ from shared.models import utc_now_iso
 from shared.network_protocol import DeviceInfo
 
 from .client import PeerConnection, PeerError
-from .crypto import Identity, SecurityError, generate_pairing_code
+from .crypto import Identity, SecurityError, generate_pairing_code, unb64
 from .discovery import DiscoveryService
 from .remote import RemoteRoot
 from .server import NetworkServer
+
+
+def _same_public_key(left: str, right: str) -> bool:
+    """Compare Base64URL public keys independent of padding style."""
+    if left == right:
+        return True
+    try:
+        return hmac.compare_digest(unb64(left), unb64(right))
+    except (ValueError, TypeError):
+        return False
 
 
 class NetworkManager:
@@ -265,7 +276,7 @@ class NetworkManager:
             existing
             and existing["trusted"]
             and existing["public_key"]
-            and existing["public_key"] != public_key
+            and not _same_public_key(existing["public_key"], public_key)
         ):
             raise PeerError("trusted device key changed; explicit re-pairing required")
         self.db.upsert_device(device_id, name, public_key, True)

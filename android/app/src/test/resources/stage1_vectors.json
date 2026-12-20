@@ -1,0 +1,74 @@
+{
+  "ed25519": {
+    "seed_b64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+    "pub_raw_b64": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+    "message_b64": "U3luY0xpbmsgU3RhZ2UxIEVkMjU1MTkgdGVzdCBtZXNzYWdl",
+    "signature_b64": "THA_z1tzbpqeZKYxffI5StGerCGySIPz--xMDU-TedDanXulRQlqhLc7jO7KggD_SBZpjxi5BgPAJz-4OxcLDw=="
+  },
+  "ed25519_peer": {
+    "seed_b64": "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw=",
+    "pub_raw_b64": "dVxMuSVsp83ErP3Gz-7ahJAX5bn5UU6ZGRvWfgsNQnY=",
+    "message_b64": "YXV0aCB0cmFuc2NyaXB0IHNhbXBsZQ==",
+    "signature_b64": "s_Rd_ZogSN6VvGudF9ShLTqvq3stdIhdoLehX-sDFiFbHlyE_ENCCFLbAyKncyIXpYb8yn-cCsODwwfWE_BcCA=="
+  },
+  "x25519_hkdf": {
+    "a_priv_raw_b64": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+    "a_pub_raw_b64": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw=",
+    "b_priv_raw_b64": "__79_Pv6-fj39vX08_Lx8O_u7ezr6uno5-bl5OPi4eA=",
+    "b_pub_raw_b64": "Pry2khSTRNxU5YFgz5C-2e6h3RToHI6R3lV699ev2RU=",
+    "local_share_b64": "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9_AsrhtHHw",
+    "peer_share_b64": "Pry2khSTRNxU5YFgz5C-2e6h3RToHI6R3lV699ev2RU",
+    "salt_b64": "-7uLVcS_82rat-2TLlQOzRcSN5q6smRHb29Z0NscO_s=",
+    "info_utf8": "synclink-v1-session",
+    "shared_raw_b64": "zvUxg0woQ6IlQcxKD0BJLnsMNLrqAh-_fRyqsvNaQmM=",
+    "session_key_b64": "I-NzcWRH5alfTqyqgQkMtcowpbZRtoQBuSom7OcVBwg="
+  },
+  "pairing_mac": {
+    "code": "TestPairCode-ABC123",
+    "challenge_b64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+    "client_share": "dummyShareB64",
+    "mac_b64": "ABoItTrxWyCxGR62URvzbEXh1IBle51Xqh-BywUZOys"
+  },
+  "aesgcm": {
+    "session_key_b64": "I-NzcWRH5alfTqyqgQkMtcowpbZRtoQBuSom7OcVBwg=",
+    "seq0": 0,
+    "nonce0_b64": "AAAAAAAAAAAAAAAA",
+    "aad0_utf8": "synclink:0",
+    "plaintext_obj": {
+      "type": "ping",
+      "payload": {}
+    },
+    "plaintext_utf8_b64": "eyJ0eXBlIjoicGluZyIsInBheWxvYWQiOnt9fQ==",
+    "ciphertext_with_tag_b64": "jOXAROzRSVMZZGndnf6H-PQYiykuew61lFl3xhOaU9pRsJBgfmMjFS9QAwQ=",
+    "sealed_frame": {
+      "iv": "AAAAAAAAAAAAAAAA",
+      "ct": "jOXAROzRSVMZZGndnf6H-PQYiykuew61lFl3xhOaU9pRsJBgfmMjFS9QAwQ=",
+      "seq": 0
+    }
+  },
+  "aesgcm_seq1": {
+    "seq": 1,
+    "nonce_b64": "AAAAAAAAAAAAAAAB",
+    "aad_utf8": "synclink:1",
+    "plaintext_obj": {
+      "type": "inventory_request",
+      "payload": {
+        "pair_name": "X"
+      }
+    },
+    "plaintext_utf8_b64": "eyJ0eXBlIjoiaW52ZW50b3J5X3JlcXVlc3QiLCJwYXlsb2FkIjp7InBhaXJfbmFtZSI6IlgifX0=",
+    "ciphertext_with_tag_b64": "74un7G6tM-Xs_j5XDPMHqlZ5rBUpyKI6mLnQdgFcICXUNG-uLmsyO-T9953jZjATjqbG3BGyoZ6A_Z18rz2H1fXisN6gAsjQ",
+    "sealed_frame": {
+      "iv": "AAAAAAAAAAAAAAAB",
+      "ct": "74un7G6tM-Xs_j5XDPMHqlZ5rBUpyKI6mLnQdgFcICXUNG-uLmsyO-T9953jZjATjqbG3BGyoZ6A_Z18rz2H1fXisN6gAsjQ",
+      "seq": 1
+    }
+  },
+  "aesgcm_tampered": {
+    "sealed_frame_bad": {
+      "iv": "AAAAAAAAAAAAAAAA",
+      "ct": "jOXAROzRSVMZZGndnf6H-PQYiykuew61lFl3xhOaU9pRsJBgfmMjFS9QA_s=",
+      "seq": 0
+    }
+  }
+}

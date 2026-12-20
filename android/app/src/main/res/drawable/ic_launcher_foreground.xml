@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Bidirectional sync arrows: top arc travels left-to-right above centre,
+         bottom arc travels right-to-left below centre. -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M32,54 A22,22 0 0 1 76,54"
+        android:strokeWidth="7"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#FFB020"
+        android:pathData="M68,32 L86,54 L68,76 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M76,54 A22,22 0 0 1 32,54"
+        android:strokeWidth="7"
+        android:strokeColor="#7FB3FF"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M40,32 L22,54 L40,76 Z" />
+</vector>

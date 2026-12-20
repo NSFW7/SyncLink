@@ -8,7 +8,9 @@ resume from the last acknowledged offset.
 
 from __future__ import annotations
 
+import re
 import secrets
+import shutil
 import socket
 import threading
 import time
@@ -17,10 +19,12 @@ from typing import Any
 
 from shared.constants import (
     HANDSHAKE_TIMEOUT,
+    MAX_TRANSFER_BYTES,
     MSG_AUTH,
     MSG_AUTH_ACK,
     MSG_ERROR,
     MSG_FILE_ACK,
+    MSG_FILE_CANCEL,
     MSG_FILE_CHUNK,
     MSG_FILE_COPY,
     MSG_FILE_PUT,
@@ -30,6 +34,7 @@ from shared.constants import (
     MSG_INVENTORY,
     MSG_INVENTORY_REQUEST,
     MSG_PAIR_APPROVE,
+    MSG_PAIR_LIST,
     MSG_PAIR_REQUEST,
     MSG_PING,
     MSG_PONG,
@@ -327,6 +332,18 @@ class NetworkServer:
             return make_message(MSG_PONG, self.manager.device_id, message.pair_id, {})
         if message.type == "goodbye":
             return None
+        if message.type == MSG_PAIR_LIST:
+            pairs = [
+                {"pair_id": pair.id, "name": pair.name}
+                for pair in self.manager.db.list_pairs()
+                if not pair.paused
+            ]
+            return make_message(
+                MSG_PAIR_LIST,
+                self.manager.device_id,
+                message.pair_id,
+                {"pairs": pairs},
+            )
         pair_id = self._local_pair_id(message.pair_id, message.payload, peer_id)
         if pair_id is None:
             return make_message(
@@ -353,6 +370,8 @@ class NetworkServer:
                 return self._copy_within_root(message, root)
             if message.type == MSG_FILE_CHUNK:
                 return self._receive_file_chunk(message, root)
+            if message.type == MSG_FILE_CANCEL:
+                return self._cancel_remote_transfer(message, root)
             if message.type == MSG_QUARANTINE:
                 rel_path = str(message.payload.get("rel_path") or "")
                 safe_quarantine(root, rel_path, self.manager.logger)
@@ -376,18 +395,68 @@ class NetworkServer:
             {"detail": "unsupported message type"},
         )
 
+    @staticmethod
+    def _valid_transfer_id(transfer_id: str) -> bool:
+        return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", transfer_id or ""))
+
+    def _discard_remote_transfer(self, record: dict[str, Any]) -> None:
+        """Delete a failed/cancelled upload temp file and its journal row."""
+        temp_path = Path(record["temp_path"])
+        try:
+            temp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        self.manager.db.finish_remote_transfer(str(record["id"]))
+
+    def _cancel_remote_transfer(self, message: Message, root: str) -> Message:
+        transfer_id = str(message.payload.get("transfer_id") or "")
+        if not self._valid_transfer_id(transfer_id):
+            raise ServerError("invalid transfer id")
+        record = self.manager.db.get_remote_transfer(transfer_id)
+        if record is not None:
+            if str(record["pair_id"]) != message.pair_id:
+                raise ServerError("transfer belongs to a different folder pair")
+            incoming = (Path(root) / ".synclink" / "incoming").resolve()
+            temp_path = Path(record["temp_path"]).resolve()
+            if temp_path.parent != incoming:
+                raise ServerError("invalid transfer temp path")
+            self._discard_remote_transfer(record)
+        return make_message(
+            MSG_FILE_ACK,
+            self.manager.device_id,
+            message.pair_id,
+            {"status": "cancelled", "transfer_id": transfer_id},
+        )
+
     def _send_file_chunks(self, message: Message, root: str, peer_id: str) -> Message:
         rel_path = str(message.payload.get("rel_path") or "")
         expected_hash = str(message.payload.get("expected_hash") or "")
-        offset = int(message.payload.get("offset") or 0)
         transfer_id = str(message.payload.get("transfer_id") or "")
+        if transfer_id and not self._valid_transfer_id(transfer_id):
+            raise ServerError("invalid transfer id")
+        try:
+            offset = int(message.payload.get("offset") or 0)
+        except (TypeError, ValueError) as exc:
+            raise ServerError("invalid offset") from exc
         source = safe_join(root, rel_path)
         if not source.is_file():
             raise ServerError("file is unavailable")
         actual = sha256_file(source)
-        if actual != expected_hash:
+        if expected_hash and actual != expected_hash:
             raise ServerError("source hash changed during sync")
         size = source.stat().st_size
+        if offset < 0 or offset > size:
+            raise ServerError("invalid offset")
+        final_chunk = {
+            "transfer_id": transfer_id,
+            "offset": offset,
+            "data": b64(b""),
+            "final": True,
+            "hash": actual,
+            "size": size,
+        }
+        if offset == size:
+            return make_message(MSG_FILE_CHUNK, self.manager.device_id, message.pair_id, final_chunk)
         responses: list[Message] = []
         with source.open("rb") as handle:
             handle.seek(offset)
@@ -408,7 +477,7 @@ class NetworkServer:
                     )
                 )
                 offset += len(block)
-        if not responses or offset < size:
+        if not responses or offset != size:
             raise ServerError("empty or incomplete file")
         last = responses[-1].payload
         last["final"] = True
@@ -440,61 +509,132 @@ class NetworkServer:
     def _receive_file_put_prepare(self, message: Message, root: str) -> Message:
         rel_path = str(message.payload.get("rel_path") or "")
         expected_hash = str(message.payload.get("expected_hash") or "")
-        size = int(message.payload.get("size") or 0)
         transfer_id = str(message.payload.get("transfer_id") or "")
-        safe_join(root, rel_path)
+        if not self._valid_transfer_id(transfer_id):
+            raise ServerError("invalid transfer id")
+        if not is_valid_hash(expected_hash):
+            raise ServerError("invalid expected hash")
+        try:
+            size = int(message.payload.get("size") or 0)
+        except (TypeError, ValueError) as exc:
+            raise ServerError("invalid file size") from exc
+        if size < 0 or size > MAX_TRANSFER_BYTES:
+            raise ServerError("file size is outside the supported range")
+        validated_rel_path = safe_join(root, rel_path).relative_to(Path(root).resolve()).as_posix()
+        destination = safe_join(root, rel_path)
+
+        def ready(offset: int, status: str) -> Message:
+            return make_message(
+                MSG_FILE_ACK,
+                self.manager.device_id,
+                message.pair_id,
+                {
+                    "status": status,
+                    "offset": int(offset),
+                    "size": size,
+                    "transfer_id": transfer_id,
+                },
+            )
+
         existing = self.manager.db.get_remote_transfer(transfer_id)
         if existing:
-            temp_path = Path(existing["temp_path"])
-            if temp_path.exists():
-                return make_message(
-                    MSG_FILE_ACK,
-                    self.manager.device_id,
-                    message.pair_id,
-                    {
-                        "status": "resume",
-                        "offset": int(existing["bytes_received"]),
-                        "transfer_id": transfer_id,
-                    },
-                )
-        destination = safe_join(root, rel_path)
+            if (
+                str(existing["pair_id"]) != message.pair_id
+                or str(existing["rel_path"]) != validated_rel_path
+                or str(existing["expected_hash"]) != expected_hash
+                or int(existing.get("expected_size") or 0) not in (0, size)
+                or str(existing.get("state") or "inflight") != "inflight"
+            ):
+                self._discard_remote_transfer(existing)
+            else:
+                temp_path = Path(existing["temp_path"])
+                incoming = (Path(root) / ".synclink" / "incoming").resolve()
+                if temp_path.resolve().parent != incoming:
+                    raise ServerError("invalid transfer temp path")
+                if temp_path.exists():
+                    recorded = int(existing["bytes_received"])
+                    if recorded < 0 or recorded > size:
+                        self._discard_remote_transfer(existing)
+                    else:
+                        actual_len = temp_path.stat().st_size
+                        if actual_len != recorded:
+                            if actual_len < recorded:
+                                self.manager.db.update_remote_transfer(transfer_id, actual_len)
+                                recorded = actual_len
+                            else:
+                                with temp_path.open("r+b") as handle:
+                                    handle.truncate(recorded)
+                        needed = size - recorded
+                        try:
+                            free = shutil.disk_usage(destination.parent).free
+                        except OSError:
+                            free = needed
+                        if free < needed:
+                            raise ServerError("insufficient destination storage")
+                        return ready(recorded, "resume")
+                else:
+                    self.manager.db.finish_remote_transfer(transfer_id)
+
         destination.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            free = shutil.disk_usage(destination.parent).free
+        except OSError:
+            free = size
+        if free < size:
+            raise ServerError("insufficient destination storage")
         internal = Path(root) / ".synclink" / "incoming"
         internal.mkdir(parents=True, exist_ok=True)
         temp_path = internal / f"{transfer_id}.part"
         self.manager.db.add_remote_transfer(
-            transfer_id, message.pair_id, rel_path, expected_hash, str(temp_path)
+            transfer_id, message.pair_id, validated_rel_path, expected_hash, str(temp_path), size
         )
-        return make_message(
-            MSG_FILE_ACK,
-            self.manager.device_id,
-            message.pair_id,
-            {"status": "ready", "offset": 0, "size": size, "transfer_id": transfer_id},
-        )
+        return ready(0, "ready")
 
     def _receive_file_chunk(self, message: Message, root: str) -> Message | None:
         transfer_id = str(message.payload.get("transfer_id") or "")
+        if not self._valid_transfer_id(transfer_id):
+            raise ServerError("invalid transfer id")
         record = self.manager.db.get_remote_transfer(transfer_id)
         if not record:
             raise ServerError("unknown transfer")
-        offset = int(message.payload.get("offset") or 0)
+        if str(record["pair_id"]) != message.pair_id:
+            raise ServerError("transfer belongs to a different folder pair")
+        if str(record.get("state") or "inflight") != "inflight":
+            raise ServerError("transfer is not inflight")
+        try:
+            offset = int(message.payload.get("offset") or 0)
+        except (TypeError, ValueError) as exc:
+            raise ServerError("invalid chunk offset") from exc
         if offset != int(record["bytes_received"]):
             raise ServerError("out-of-order chunk")
         data = unb64(str(message.payload.get("data") or ""))
+        if len(data) > NETWORK_CHUNK_SIZE:
+            raise ServerError("chunk exceeds negotiated chunk size")
+        expected_size = int(record.get("expected_size") or 0)
+        total = offset + len(data)
+        if expected_size and total > expected_size:
+            raise ServerError("chunk exceeds declared file size")
         path = Path(record["temp_path"])
+        incoming = (Path(root) / ".synclink" / "incoming").resolve()
+        if path.resolve().parent != incoming:
+            raise ServerError("invalid transfer temp path")
         path.parent.mkdir(parents=True, exist_ok=True)
+        if offset and not path.exists():
+            raise ServerError("transfer temp file is missing")
         mode = "r+b" if path.exists() and offset else "wb"
         with path.open(mode) as handle:
             handle.seek(offset)
             handle.write(data)
             handle.flush()
-        total = offset + len(data)
         self.manager.db.update_remote_transfer(transfer_id, total)
         if not bool(message.payload.get("final")):
             return None
+        if expected_size and total != expected_size:
+            self._discard_remote_transfer(record)
+            raise ServerError("incomplete file; destination not replaced")
         digest = sha256_file(path)
         if not is_valid_hash(record["expected_hash"]) or digest != record["expected_hash"]:
-            self.manager.db.update_remote_transfer(transfer_id, total, "failed")
+            self._discard_remote_transfer(record)
             raise ServerError("hash mismatch; destination not replaced")
         destination = safe_join(root, record["rel_path"])
         atomic_replace(path, destination)

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand_navy">#0B1F3A</color>
+    <color name="brand_navy_dark">#07172C</color>
+    <color name="brand_blue">#2F7CF6</color>
+    <color name="brand_blue_soft">#DCEBFF</color>
+    <color name="surface_light">#F5F7FB</color>
+    <color name="surface_card">#FFFFFF</color>
+    <color name="surface_card_alt">#EEF3F9</color>
+    <color name="text_primary">#142033</color>
+    <color name="text_secondary">#5D6B7D</color>
+    <color name="status_connected">#1F9D63</color>
+    <color name="status_connecting">#D48A1D</color>
+    <color name="status_disconnected">#8A96A8</color>
+    <color name="status_error">#D9534F</color>
+    <color name="white">#FFFFFF</color>
+    <color name="divider">#D9E2EE</color>
+</resources>

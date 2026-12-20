@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="surface_light">#0F1724</color>
+    <color name="surface_card">#162233</color>
+    <color name="surface_card_alt">#1B2A3E</color>
+    <color name="text_primary">#EDF3FA</color>
+    <color name="text_secondary">#A9B7C9</color>
+    <color name="divider">#2A3A50</color>
+    <color name="brand_blue_soft">#20324A</color>
+</resources>

@@ -1,0 +1,95 @@
+# Changelog
+
+All notable changes to SyncLink are documented here. Format based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Version numbers below
+are development milestones; the first public GitHub release will be tagged
+once publication is explicitly approved (see
+`docs/GITHUB_PUBLICATION_CHECKLIST.md`).
+
+## [Unreleased]
+
+### Added
+
+- GitHub publication preparation: rewritten root README, contributing/security/
+  support documentation, architecture/installation/usage/testing docs,
+  issue/PR templates, CI workflow, branding assets, and a proper Android
+  launcher icon. Android `versionName` bumped to `0.5.0` to reflect the
+  Stage 5 milestone.
+- MIT licence added (owner-approved; Copyright (c) 2026 SyncLink
+  contributors). Final publication approval is still pending; nothing has
+  been publicly released.
+
+## [0.5.0] — Stage 5: File Transfer Engine
+
+### Added
+
+- Android→desktop uploads via the native multi-file picker, streamed in
+  64 KiB chunks over the existing encrypted session; desktop verifies
+  SHA-256 and atomically publishes.
+- Desktop→Android downloads: browse a desktop folder pair's inventory, save
+  into a registered SAF folder through a verified temp file.
+- Transfer history UI with progress, state, cancel, retry, and clear-completed;
+  persisted across restarts (active transfers become Interrupted and can resume).
+- Interrupted-transfer recovery: upload resume from the desktop-acknowledged
+  offset; download resume by appending to the partial SAF temp file.
+- `pair_list` and `file_cancel` messages (protocol v1 compatible extensions).
+- Overwrite confirmation for duplicate filenames on both platforms, strict
+  filename/path sanitization mirrored on Android and desktop.
+- Python Stage 5 protocol tests (`tests/test_transfer_stage5.py`) and Kotlin
+  transfer unit tests.
+
+### Fixed
+
+- Desktop empty-file downloads (`file_request` for a 0-byte file).
+- Desktop upload client no longer loads whole files into memory.
+- Android publish step: `renameTo()` on a `fromSingleUri` document throws;
+  temp files are now renamed as folder children with a copy fallback.
+
+### Verified
+
+- Physical Galaxy S7 (Android 8.0) ↔ Kali desktop over phone hotspot:
+  small/large/150 MiB uploads, downloads, cancel, disconnect-resume — all
+  SHA-256 matched, including a 150 MiB download resumed after a mid-transfer
+  server kill.
+
+## [0.4.0] — Stage 4: Android Folder Access
+
+### Added
+
+- SAF folder registration with persistent read/write grants (read-only
+  fallback), persisted across restarts with permission-status refresh.
+- Folder browser: nested `DocumentFile` navigation, breadcrumbs, empty and
+  error states, graceful missing-metadata handling.
+- Removal releases the persisted permission without touching files.
+
+## [0.3.0] — Stage 3: Cross-platform pairing compatibility
+
+### Fixed
+
+- Canonical unpadded base64url on the wire (tolerant decoding of padded input).
+- HKDF share canonicalization and constant-time MAC comparison so Kotlin and
+  Python derive identical session keys from either representation.
+
+### Added
+
+- `tests/test_android_compat.py` cross-platform wire tests and deterministic
+  Stage 1 vectors regenerated in canonical form.
+
+## [0.2.0] — Stage 2: Device connection and pairing
+
+### Added
+
+- Android app (`com.synclink.android`) with TCP connection UI, one-time-code
+  pairing, and trusted-device (Ed25519 signature) reconnection.
+- Encrypted sessions interoperable with the desktop (X25519 + HKDF-SHA256 +
+  AES-256-GCM, Bouncy Castle on Android).
+
+## [0.1.0] — Stage 1: Project foundation
+
+### Added
+
+- Shared protocol/data model (`shared/`), desktop sync engine with SQLite
+  metadata, folder pairs, conflict/deletion handling, verified local
+  transfers, and the PySide6 desktop application.
+- Local-network transport between desktop instances: UDP discovery, TCP
+  service, pairing, encrypted chunked transfers with resume.

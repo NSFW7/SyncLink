@@ -50,3 +50,42 @@ dist/
 Thumbs.db
 .idea/
 .vscode/
+*.iml
+.idea/**
+
+# Android / Gradle (build output and machine-local configuration)
+.gradle/
+android/.gradle/
+**/build/
+android/app/build/
+android/build/
+local.properties
+android/local.properties
+*.apk
+*.aab
+*.apks
+captures/
+
+# Signing material (never commit keystores or signing passwords)
+*.jks
+*.keystore
+debug.keystore
+keystore.properties
+signing.properties
+*.p12
+*.pfx
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Coverage / misc local artifacts
+.coverage
+htmlcov/
+.tox/
+.nox/
+*.part
+*.tmp
+tmp/
+temp/

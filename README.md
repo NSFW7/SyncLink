@@ -1,297 +1,238 @@
-# SyncLink
+# SyncLink — Your Offline Sync App
 
-**Your Offline Sync App** — a professional, offline-first file synchronization tool.
+![SyncLink banner](docs/branding/banner.svg)
 
-Current build: **Network Sync v0.2** (Windows 10/11 target; developed on Kali Linux).
+**Your files. Your devices. Your network.**
 
-## What SyncLink does
+SyncLink transfers files directly between an Android phone and a desktop
+computer over your local network. Put both devices on the same Wi-Fi network —
+or connect the phone to a desktop-hosted hotspot — pair them once with a
+one-time code, and move files in either direction over an encrypted
+connection. No cloud storage, no account, and no internet connection required.
 
-SyncLink keeps two folders in sync in both directions. It compares SHA-256
-hashes, remembers the last common version of every file, transfers only what
-changed, and protects you from silent data loss.
+## Project status
 
-Milestone 1's local two-folder simulation is preserved unchanged. Milestone 2
-adds a **real local-network transport**: two SyncLink instances discover each
-other over UDP, pair with a one-time code, authenticate with device keys, and
-exchange files over an encrypted TCP connection. No cloud service or internet
-connection is required.
+| Stage | Scope | Status |
+| --- | --- | --- |
+| 1 | Project foundation (shared protocol, data model, desktop engine) | Complete |
+| 2 | Device connection and pairing | Complete |
+| 3 | Cross-platform pairing compatibility | Complete |
+| 4 | Android folder access (SAF) | Complete |
+| 5 | Bidirectional file transfer engine | Complete |
+| 6+ | Folder pairing / manual two-way sync on Android | Planned — not implemented |
 
-**There is no Android application yet.** The protocol is designed to be
-implemented by a future Android client.
+This repository is being prepared for its first public release. See
+[docs/GITHUB_PUBLICATION_CHECKLIST.md](docs/GITHUB_PUBLICATION_CHECKLIST.md)
+for the current publication-readiness state.
 
-## Current capabilities
+## Features
 
-- Register up to 10 folder pairs (Laptop folder ↔ simulated Other Device folder).
-- Manual **Sync Now** for all folders or a selected subset.
-- Detect new, modified and deleted files; preserve nested folder structures.
-- SHA-256 hashing, verified transfers via temporary files and atomic replacement.
-- Common-ancestor version tracking (3 versions per file recorded in SQLite).
-- Persistent modify/modify conflicts: file name, both version dates, sizes,
-  hashes, source device; actions **Keep Laptop**, **Keep Other**, **Keep Both**,
-  **Rename manually**. Default policy: **Ask every time**.
-- Deletion tombstones: a deletion never removes the other copy automatically;
-  a confirmation dialog either quarantines the survivor or restores the copy.
-- Interrupted-transfer recovery, duplicate-processing protection, symlink and
-  path-traversal rejection, mass-deletion protection, structured logging.
-- PySide6 desktop UI with Home, Folders, History, Settings and Devices screens
-  that read real synchronization state from SQLite.
-- Real TCP service with configurable port, UDP device discovery, manual IP
-  connection, explicit device pairing and encrypted (AES-256-GCM) sessions.
-- Chunked, hash-verified bidirectional file transfer with resume after an
-  interrupted upload; the network layer reuses the Milestone 1 engine.
+Verified in the current codebase:
+
+- **Android → desktop uploads** — pick files with the native Android picker,
+  choose a desktop folder pair, stream in 64 KiB chunks; the desktop verifies
+  SHA-256 before atomically installing the file.
+- **Desktop → Android downloads** — browse files offered by a desktop folder
+  pair, pick a destination, and write through the Android Storage Access
+  Framework (SAF) into a registered folder.
+- **Local-network communication** — plain TCP on port 47821 (manual IP entry on
+  Android; UDP discovery on 47822 exists between desktop instances).
+- **Device pairing** — one-time code proven with HMAC-SHA256 over a fresh
+  challenge; the code itself is never sent or stored.
+- **Trusted-device reconnection** — after first pairing, devices authenticate
+  with Ed25519 signatures; no code is needed again.
+- **Encrypted communication** — ephemeral X25519 exchange + HKDF-SHA256 +
+  AES-256-GCM session encryption with strict sequence numbers.
+- **Android folder selection & browsing** — register folders with persistent
+  read (and, for downloads, write) permission; browse nested folders with
+  empty/error states.
+- **Transfer progress UI** — filename, direction, size, transferred bytes,
+  percentage, sampled speed, and state (Queued → Connecting → Transferring →
+  Verifying → Completed/Cancelled/Failed/Interrupted).
+- **Cancellation & retry** — cancel an active transfer; retry failed or
+  interrupted transfers from the history list.
+- **Interrupted-transfer recovery** — uploads resume from the desktop's
+  acknowledged offset; downloads resume by appending to the verified partial
+  temp file. Files are published only after SHA-256 verification.
+- **SHA-256 integrity verification** — end-to-end on both platforms.
+- **Duplicate-file handling** — existing destination files require explicit
+  overwrite confirmation on both upload and download.
+
+Screenshots from the real Android app are in [docs/screenshots/](docs/screenshots/):
+
+<p>
+  <img src="docs/screenshots/android-connected.png" alt="Android app connected to the desktop" width="210">
+  <img src="docs/screenshots/android-folder-browser.png" alt="Android folder browser" width="210">
+  <img src="docs/screenshots/android-transfer-verifying.png" alt="File transfer in progress" width="210">
+  <img src="docs/screenshots/desktop-gui.png" alt="Desktop application home screen" width="420">
+</p>
+
+## Technology stack
+
+- **Android:** Kotlin, Android SDK 34 (minSdk 26 / Android 8.0), AndroidX,
+  Material Components, Bouncy Castle, Gson, Storage Access Framework.
+- **Desktop:** Python 3.10+ (developed and tested on 3.14), PySide6 GUI,
+  `cryptography` package, SQLite.
+- **Networking/cryptography:** TCP + length-prefixed JSON framing, AES-256-GCM,
+  X25519, Ed25519, HKDF-SHA256, HMAC-SHA256, SHA-256.
+- **Build:** Gradle 8.7 wrapper, Android Gradle Plugin 8.5.2, Kotlin 1.9.24.
 
 ## Architecture
 
-```
-SyncLink/
-├── desktop/                  Windows desktop application
-│   ├── main.py               entry point (GUI + --sync headless mode)
-│   ├── sync_engine.py        two-way sync orchestration
-│   ├── file_watcher.py       debounced polling watcher for auto sync
-│   ├── conflict_manager.py   conflict creation and non-destructive resolution
-│   ├── database.py           SQLite metadata store (thread-safe)
-│   ├── hashing.py            SHA-256 helpers
-│   ├── file_safety.py        path validation, verified copy, quarantine
-│   ├── transfer.py           journalled transfers + interruption recovery
-│   ├── state.py              file-version helpers
-│   ├── models.py             desktop model exports
-│   ├── logging_setup.py      console + rotating file logging
-│   ├── network/              TCP server/client, UDP discovery, pairing, crypto
-│   │   ├── crypto.py         Ed25519 identity, X25519 + AES-GCM sessions
-│   │   ├── server.py         authenticated TCP service and file operations
-│   │   ├── client.py         peer connection, chunked upload/download
-│   │   ├── discovery.py      UDP broadcast advertise/listen with expiry
-│   │   ├── remote.py         RemoteRoot adapter for the existing engine
-│   │   └── manager.py        lifecycle, pairing, state and engine bridge
-│   └── ui/                   theme, dialogs, pages, main window
-├── shared/                   platform-neutral data contracts
-│   ├── constants.py          app, device, policy, network and event constants
-│   ├── models.py             dataclasses shared with future Android client
-│   ├── protocol.py           JSON envelope and message factories
-│   └── network_protocol.py   framing, device info, inventory payloads
-├── tests/                    pytest suite
-├── docs/SYNC_PROTOCOL.md     contract the Android client must implement
-├── data/                     default database and log location (gitignored)
-└── requirements.txt
+```mermaid
+flowchart LR
+    subgraph Phone["Android phone (Kotlin)"]
+        A["SAF folders<br/>uploads / downloads"]
+        AV["MainViewModel + TransferService"]
+        PC["PeerClient<br/>X25519 + AES-GCM"]
+        A --- AV --- PC
+    end
+    subgraph Desktop["Desktop (Python)"]
+        SV["NetworkServer<br/>pairing + file operations"]
+        ENG["SyncEngine + SQLite<br/>pairs, journal, resume state"]
+        FS["Folder pair roots<br/>verified temp files + atomic publish"]
+        SV --- ENG --- FS
+    end
+    PC -->|"TCP 47821, encrypted frames<br/>file_put / file_chunk / file_request"| SV
 ```
 
-Data structures live once in `shared/models.py`; desktop modules import them
-instead of duplicating model definitions. Metadata lives in
-`data/synclink.db` (configurable with `--db`). The persistent Ed25519 device
-key lives beside the database as `identity.key` with owner-only permissions.
+For details see [docs/architecture.md](docs/architecture.md) and the wire
+contract in [docs/SYNC_PROTOCOL.md](docs/SYNC_PROTOCOL.md).
 
-**Network integration:** there is still only one sync engine. A `RemoteRoot`
-adapter makes the peer's folder look like the existing "other" root to
-`SyncEngine`, so conflict detection, ancestors, tombstones, quarantine and the
-transfer journal are unchanged. No file is written by the raw transport without
-the engine's hash verification and journal entry.
+## Installation
 
-### Detection strategy
-
-A side is considered *changed* only when its current hash differs from the
-stored **common ancestor hash**. Modification timestamps are informational and
-are displayed in conflict dialogs, but they never decide sync direction. If both
-sides changed from the ancestor to different hashes, a conflict is recorded and
-processing of that path stops until the user resolves it.
-
-## Network architecture
-
-- **Discovery (UDP):** each service advertises `{device_id, name,
-  protocol_version, port, public_key}` every 3 seconds on UDP port 47822.
-  Peers expire after 10 seconds of silence. A manual IP field is always
-  available when broadcast is blocked.
-- **Service (TCP):** one listener per device on port 47821 by default
-  (configurable in the UI or with `--port`). Frames are 4-byte length +
-  JSON. Handshake frames are plaintext identity/challenge messages; **all
-  frames after authentication are AES-256-GCM encrypted** with a fresh
-  ephemeral X25519 session key and strictly increasing sequence numbers.
-- **Pairing:** the peer displays a random one-time code (about 144 bits).
-  The connecting device proves knowledge with HMAC-SHA256 over the server's
-  one-time challenge; the code itself is never transmitted or logged. The
-  server stores the peer's Ed25519 public key after approval. Later sessions
-  use a challenge signed by that key. Replayed challenges and out-of-order
-  encrypted frames are rejected.
-- **Operations (authenticated API):** `ping`, `inventory_request`,
-  `file_request` (chunked download), `file_put` + `file_chunk` (chunked upload
-  with resume), `file_copy` (peer-side duplicate, used by Keep Both),
-  `quarantine`, `goodbye`, `error`.
-- **Transfer format:** 64 KiB chunks carried as base64 in `file_chunk`
-  frames. The receiver stages bytes in `.synclink/incoming/<transfer_id>.part`,
-  verifies SHA-256, and only then atomically replaces the destination. An
-  interrupted upload resumes from the acknowledged byte offset with the same
-  transfer id.
-- **Connection states:** disconnected, discovering, device_found,
-  pairing_required, connected, syncing, synced, connection_lost, error.
-
-Discovery is **not** trust. A visible device still needs the pairing code.
-
-## Installation — Kali Linux
-
-Python 3.10+ is recommended (Python 3.14 was used during development).
-Kali marks the system Python as externally managed, so use a virtual
-environment:
+### Desktop (Kali Linux or other Linux)
 
 ```bash
-cd ~/Projects/SyncLink
+cd SyncLink
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-For the Qt offscreen smoke tests or a headless server, no display server is
-needed. For the GUI, ensure a desktop session is available.
-
-## Installation — Windows 10/11
-
-1. Install Python 3.11+ from python.org (tick **Add Python to PATH**).
-2. Open PowerShell in the project folder:
-
-```powershell
-py -3 -m venv .venv
-.\.venv\Scripts\python -m pip install --upgrade pip
-.\.venv\Scripts\python -m pip install -r requirements.txt
-```
-
-PySide6 ships prebuilt wheels for Windows, so no compiler is required.
-
-## Running the desktop application
+Kali marks the system Python as externally managed, so use the virtual
+environment as above. To also install test dependencies:
 
 ```bash
-# Linux / Kali
-.venv/bin/python desktop/main.py
-
-# Windows
-.\.venv\Scripts\python.exe desktop/main.py
+.venv/bin/python -m pip install -r requirements-dev.txt
 ```
 
-Optional arguments:
+### Android
+
+Requirements: JDK 17 and the Android SDK (platform 34). Build a debug APK:
 
 ```bash
-python desktop/main.py --db /path/to/metadata.db --data-dir /path/to/data
-python desktop/main.py --sync          # one headless local sync, no window
-python desktop/main.py --serve --port 47821 --pair-code ABC...  # headless peer
+cd android
+./gradlew :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-On first launch, open **Folders → Add Folder**, name the pair, and choose the
-two local folders. Then press **Sync Now**. **Auto Sync** is off by default;
-enable it in Settings to react to file changes.
+Full instructions, including SDK setup and release-signing notes, are in
+[docs/installation.md](docs/installation.md).
 
-For two devices, on each one open **Devices → Start Service**. On the device
-that will approve the connection, press **Generate Pairing Code** and share that
-code out-of-band (read it aloud / type it). On the other device, either select a
-discovered peer and connect, or enter the peer's IP and port under **Connect
-Manually** with the code. Once connected, register equivalent folder pairs on
-both devices (same pair name); they are bound automatically on the first
-inventory exchange. Press **Sync with Peer** to run the existing engine against
-the remote folder. **Sync Now** on Home continues to sync the two local folders.
+## Running SyncLink
 
-## Running tests
+1. **Start the desktop service.** GUI: open the app, register a folder pair
+   (Folders → Add Folder), then Devices → Start Service and **Generate Pairing
+   Code**. Headless:
+
+   ```bash
+   .venv/bin/python desktop/main.py --serve --port 47821 --discovery-off \
+     --db data/synclink.db --data-dir data --pair-code "<one-time code>"
+   ```
+
+   The headless mode needs an existing database with a folder pair (create one
+   in the GUI first, or reuse a data directory that already has one). It prints
+   a JSON line with the device ID and port when ready.
+
+2. **Find the desktop's local IP** (for example `ip -4 addr` on Linux) and put
+   the phone on the same Wi-Fi — or join the phone to a desktop-hosted hotspot
+   (or the desktop to the phone's hotspot) and use the desktop's hotspot IP.
+
+3. **Pair on Android:** enter the desktop IP and port `47821`, type the
+   one-time code into the pairing field, and tap **Connect**. Later connections
+   need no code — the device is trusted.
+
+4. **Select folders on Android:** in the Folders card tap **Add Folder** and
+   grant access with the system picker. Registered folders persist across app
+   restarts and double as download destinations.
+
+5. **Upload:** tap **Upload Files**, pick files, choose the desktop folder
+   pair, and confirm any overwrite prompt.
+
+6. **Download:** choose a destination in the Transfers card, tap **Download
+   Files**, pick the desktop folder pair and file, and confirm any overwrite
+   prompt.
+
+7. **Reconnect:** just tap **Connect** again (no code). Interrupted transfers
+   keep a Retry button and resume where safe.
+
+Phone-hotspot pairing uses the same steps — hotspot clients must be able to
+reach the desktop on TCP 47821; manual IP entry is used because broadcast
+discovery (desktop-to-desktop only) is often blocked on hotspots. See
+[docs/usage.md](docs/usage.md) for the full walkthrough.
+
+## Testing
 
 ```bash
-.venv/bin/python -m pytest tests -q
+# Python (from the repository root)
+.venv/bin/python -m pytest -q
+
+# Android JVM tests + debug build (from android/)
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+./gradlew :app:lintDebug   # optional; requires network on first run
 ```
 
-The suite covers detection in both directions, hash verification, folder
-structure preservation, conflicts and all four resolution actions, deletion
-confirmation and restore, restart recovery, interrupted transfers, duplicate
-sync prevention, path traversal/symlink protection, mass deletion protection,
-multiple folders, real TCP/UDP integration tests (including a separate OS
-process), pairing rejection, resume, conflict/deletion protection over the
-network and a headless UI smoke test.
+Current verified baseline: **88 Python tests passed (2 skipped)** and
+**45 Android JVM tests passed**, plus the debug APK builds and passes lint.
+Stage 5 was additionally verified manually on a Samsung Galaxy S7
+(Android 8.0) against the desktop over a phone hotspot, including uploads,
+downloads, cancellation, and disconnect/resume with SHA-256 comparison. See
+[docs/testing.md](docs/testing.md).
 
-## Testing two devices
+## Limitations
 
-On one computer you can run two independent instances on different ports and
-databases:
+- **No automatic synchronization on Android.** Transfers are manual, one file
+  at a time (queued sequentially). The desktop application separately contains
+  a local two-folder sync engine for desktop-to-desktop use; Android does not
+  yet participate in folder pairing/sync (planned Stage 6).
+- **Downloads flatten paths:** a desktop file is saved by basename into the
+  chosen Android folder; subfolder structure is not recreated.
+- **Folder permissions:** folders added before Stage 5 hold read-only grants;
+  remove and re-add them to grant write access for downloads. Android writes
+  never bypass SAF.
+- **Desktop memory:** the desktop download path builds its chunk list in
+  memory (pre-existing behavior); Android streaming is bounded-memory.
+- **Storage:** transfers are capped at 2 GiB per file; source files are never
+  modified or deleted by a transfer.
+- **Identity key at rest:** the desktop Ed25519 private key (`identity.key`
+  beside the database) has owner-only file permissions but is not encrypted.
+- **Same network only:** no cloud, relay, NAT traversal, or internet required
+  or used. Windows/macOS desktop support is **unverified** — development and
+  testing were done on Kali Linux.
 
-```bash
-# Device B (headless peer)
-.venv/bin/python desktop/main.py --db /tmp/deviceB/synclink.db \
-  --data-dir /tmp/deviceB --serve --port 47822 --pair-code "$(openssl rand -base64 18)"
+More detail in [docs/architecture.md](docs/architecture.md) and
+[SECURITY.md](SECURITY.md).
 
-# Device A (GUI or headless client), from another terminal
-.venv/bin/python desktop/main.py --db /tmp/deviceA/synclink.db --data-dir /tmp/deviceA
-```
+## Roadmap
 
-In Device A's Devices screen, connect to `127.0.0.1:47822` with the code, then
-press **Sync with Peer**. Peer folders are bound by matching pair name. The
-automated suite does the same with real sockets (21 network tests).
+- **Stage 6:** Android folder pairing and manual two-way synchronization
+  (change preview, then apply), reusing the desktop sync engine semantics.
+- Later: file-change detection on Android, synchronization preview,
+  conflict-resolution UI on Android, optional automatic folder monitoring.
 
-## Windows 10/11 firewall
+## Contributing
 
-Allow only the SyncLink application on the required ports; **never disable the
-Windows Firewall**. Run PowerShell as Administrator and create inbound rules
-for `python.exe` during development (or `SyncLink.exe` after packaging):
+See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports and feature requests:
+[SUPPORT.md](SUPPORT.md). Security reports: [SECURITY.md](SECURITY.md) —
+please do not open public issues for vulnerabilities.
 
-```powershell
-New-NetFirewallRule -DisplayName "SyncLink TCP" -Direction Inbound `
-  -Protocol TCP -LocalPort 47821 -Action Allow `
-  -Program "C:\Path\To\.venv\Scripts\python.exe"
-New-NetFirewallRule -DisplayName "SyncLink UDP Discovery" -Direction Inbound `
-  -Protocol UDP -LocalPort 47822 -Action Allow `
-  -Program "C:\Path\To\.venv\Scripts\python.exe"
-```
+## License
 
-If you changed the port in Settings, use that number instead. If UDP discovery
-is blocked by the network (common on guest Wi-Fi and phone hotspots), enter the
-peer's IP manually; TCP still works when the port is allowed. Set Windows
-network profile to **Private** for home/LAN use. Port conflicts are reported in
-the Devices screen; choose another port.
+SyncLink is released under the **MIT License**. See [LICENSE](LICENSE) for
+the full text (Copyright (c) 2026 SyncLink contributors).
 
-## Building a Windows executable (PyInstaller)
+## Author
 
-PyInstaller is an optional packaging tool and is intentionally not a runtime
-dependency:
-
-```powershell
-.\.venv\Scripts\python -m pip install pyinstaller
-.\.venv\Scripts\python -m PyInstaller --noconfirm --onedir --windowed `
-  --name SyncLink `
-  --add-data "shared;shared" `
-  --add-data "desktop;desktop" `
-  desktop/main.py
-```
-
-The executable appears in `dist\SyncLink\SyncLink.exe`. Copy the `data`
-directory next to it on first deployment or let the app create it.
-
-## Known limitations
-
-- No Android APK exists yet. The protocol is Android-compatible but no phone
-  implementation was tested.
-- **Hotspot compatibility has not been tested on a physical phone.** UDP
-  broadcast is often blocked by routers and hotspots; manual IP connection is
-  the supported fallback in that case.
-- Discovery shows known devices from the local database even after UDP expiry;
-  only the live discovery list removes disappeared devices.
-- Pairing requires out-of-band exchange of the code; there is no QR scanner or
-  certificate authority yet. The identity private key is stored locally with
-  owner-only permissions but is not encrypted at rest.
-- No NAT traversal, UPnP, relay, cloud service or Bluetooth transport exists.
-  Both devices must be on the same reachable local network.
-- Every sync hashes all files in both trees; this favours correctness over
-  speed and will be slow for very large libraries.
-- A folder pair is matched by name on first contact. Renaming a pair on one
-  device requires a manual binding update.
-- Conflict paths stay blocked until resolved; unresolved conflicts and
-  deletion requests survive restarts.
-- Quarantined files are retained under `<root>/.synclink/quarantine` and are
-  not automatically purged; users should clean them up deliberately.
-- Server-side partial uploads under `.synclink/incoming` are kept for resume;
-  stale files are not automatically purged.
-- Mass deletion protection pauses a folder after the configured threshold;
-  resuming is a manual action.
-- The watcher uses lightweight polling (size + mtime) only to schedule a sync;
-  final decisions always use SHA-256.
-- Physical Windows 10/11 compatibility, firewall behaviour and file locking
-  have **not** been tested on a Windows machine in this milestone; all
-  verification was performed on Kali Linux with real sockets.
-
-## Future Android integration
-
-`shared/models.py`, `shared/protocol.py` and `shared/network_protocol.py`
-define the data contract, JSON envelope and framing the Android client must
-implement. See [docs/SYNC_PROTOCOL.md](docs/SYNC_PROTOCOL.md) for field names,
-versioning rules, pairing/encryption, transfer format and the implementation
-checklist. The next milestone should build an Android client against this
-transport and test it on a real phone hotspot.
+SyncLink maintainers. (Author details to be confirmed by the project owner
+before publication.)

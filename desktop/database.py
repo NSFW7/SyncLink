@@ -179,6 +179,7 @@ class Database:
                     pair_id        TEXT NOT NULL,
                     rel_path       TEXT NOT NULL,
                     expected_hash  TEXT NOT NULL,
+                    expected_size  INTEGER NOT NULL DEFAULT 0,
                     temp_path      TEXT NOT NULL,
                     bytes_received INTEGER NOT NULL DEFAULT 0,
                     state          TEXT NOT NULL DEFAULT 'inflight',
@@ -200,6 +201,13 @@ class Database:
                 );
                 """
             )
+            columns = {
+                str(row[1]) for row in conn.execute("PRAGMA table_info(remote_transfers)").fetchall()
+            }
+            if columns and "expected_size" not in columns:
+                conn.execute(
+                    "ALTER TABLE remote_transfers ADD COLUMN expected_size INTEGER NOT NULL DEFAULT 0"
+                )
             defaults = Settings()
             for key, value in defaults.to_dict().items():
                 conn.execute(
@@ -882,13 +890,22 @@ class Database:
         rel_path: str,
         expected_hash: str,
         temp_path: str,
+        expected_size: int = 0,
     ) -> None:
         with self._session() as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO remote_transfers"
-                "(id, pair_id, rel_path, expected_hash, temp_path, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (transfer_id, pair_id, rel_path, expected_hash, temp_path, utc_now_iso()),
+                "(id, pair_id, rel_path, expected_hash, expected_size, temp_path, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    transfer_id,
+                    pair_id,
+                    rel_path,
+                    expected_hash,
+                    int(expected_size),
+                    temp_path,
+                    utc_now_iso(),
+                ),
             )
 
     def update_remote_transfer(self, transfer_id: str, bytes_received: int, state: str = "inflight") -> None:

@@ -1,15 +1,15 @@
 # SyncLink Synchronization Protocol (v1)
 
-This document is the contract for the future Android application. It describes
-the shared data structures, the JSON message envelope and the versioning rules
-that must be implemented identically on every device. The desktop application
-uses the same structures from `shared/models.py` and `shared/protocol.py`.
+This document is the wire contract implemented by the desktop application and
+the Android application (`android/`). The desktop uses the same structures
+from `shared/models.py` and `shared/protocol.py`.
 
-**Transport status:** protocol version 1 now includes the local-network
-transport used by milestone 2 (TCP service, UDP discovery, pairing and chunked
+**Transport status:** protocol version 1 includes the local-network transport
+used by milestone 2 (TCP service, UDP discovery, pairing and chunked
 transfers). The original two-local-folder simulation is still supported and
-uses the same data structures. The Android client can implement this wire
-format without changing the data model.
+uses the same data structures. The Android client (Stages 2–5) implements
+pairing, SAF folder access, and manual bidirectional file transfers over this
+format; Android folder *synchronization* (Stage 6) is not yet implemented.
 
 ## 1. Terminology
 
@@ -67,10 +67,12 @@ Validation rules:
 | `auth_ack` | `{ "server_share", "signature", "device" }` | Authenticated session confirmation. |
 | `inventory_request` | `{ "pair_name"? }` | Ask for peer's file inventory for `pair_id`. |
 | `inventory` | `{ "pair_id", "files": [FileInfo] }` | Peer's inventory response. |
+| `pair_list` | `{}` → `{ "pairs": [{ "pair_id", "name" }] }` | List non-paused folder pairs by name (no filesystem paths). Added in Stage 5; ignored by older peers. |
 | `file_request` | `{ "rel_path", "expected_hash", "offset", "transfer_id", "pair_name"? }` | Request a chunked download. |
 | `file_chunk` | `{ "transfer_id", "offset", "data", "final"?, "hash"?, "size"? }` | Base64url chunk; final chunk carries full-file hash/size. |
 | `file_put` | `{ "rel_path", "expected_hash", "size", "transfer_id", "pair_name"? }` | Begin a chunked upload; response may request resume. |
 | `file_copy` | `{ "rel_path", "target_rel", "expected_hash", "pair_name"? }` | Peer-side duplicate (used by Keep Both). |
+| `file_cancel` | `{ "transfer_id" }` | Cancel an in-flight upload; peer discards the partial and replies `file_ack` with `status: cancelled`. Added in Stage 5. |
 | `file_ack` | `{ "status", "transfer_id"?, "hash"?, "offset"?, "size"? }` | Upload/copy/quarantine acknowledgement. |
 | `quarantine` | `{ "rel_path", "pair_name"? }` | Move peer file into `.synclink/quarantine`. |
 | `ping` / `pong` / `goodbye` / `error` | `{}` / `{ "detail" }` | Liveness, shutdown and rejection. |
@@ -264,6 +266,9 @@ Maximum frame size is 8 MiB. Chunks are 64 KiB encoded as base64url strings.
 `shared/network_protocol.py` implements `pack_frame`, `unpack_frame`,
 `read_frame` and `write_frame`; Android must use the same 4-byte prefix.
 
+All `base64url` values on the wire are canonical and **unpadded** (no trailing
+`=`); decoders must accept both padded and unpadded input.
+
 `DeviceInfo` is the shared identity record:
 
 ```json
@@ -344,22 +349,21 @@ transmitted; only its MAC over a fresh challenge is sent.
 `disconnected`, `discovering`, `device_found`, `pairing_required`,
 `connected`, `syncing`, `synced`, `connection_lost`, `error`.
 
-### 9.7 Android implementation checklist
+### 9.7 Android implementation status
 
-- [ ] Implement the dataclasses and JSON field names above (Kotlin data classes
-      or a shared code generator).
-- [ ] Enforce `protocol_version == 1` on decode; reject unknown versions.
-- [ ] Store pair metadata, file states, tombstones and conflicts in a local
-      SQLite database with the same semantics.
-- [ ] Use SHA-256 and common ancestors for change detection; treat mtime as
-      display metadata only.
-- [ ] Implement the user-facing conflict actions with quarantine, never
-      unlink.
-- [ ] Implement deletion confirmation and restore-from-survivor.
-- [ ] Use atomic writes (`Context.rename`/`Files.move(ATOMIC_MOVE)`) and verify
-      hashes before replacing a destination.
-- [ ] Persist unresolved conflicts across app restarts.
-- [ ] Implement sections 9.1–9.5: framing, UDP discovery, one-time pairing,
-      X25519 + HKDF + AES-GCM sessions, chunked verified transfers and resume.
-- [ ] Test against the desktop service on the same Wi-Fi and on a real phone
-      hotspot with manual IP fallback.
+Implemented on Android (Stages 2–5):
+
+- [x] Kotlin data classes and JSON field names matching this contract, with
+      `protocol_version == 1` enforced on decode.
+- [x] Framing, manual-IP TCP connection, one-time pairing, trusted-device
+      authentication, X25519 + HKDF + AES-GCM sessions (sections 9.1–9.4).
+- [x] Chunked verified transfers with resume and cancellation (section 9.5),
+      driven from SAF folders and the native file picker (Stage 5).
+- [x] Tested against the desktop service on a real phone hotspot (Galaxy S7,
+      Android 8.0) with manual IP entry.
+
+Not yet implemented on Android (planned Stage 6):
+
+- [ ] Local SQLite mirror of pair metadata/file states/tombstones/conflicts.
+- [ ] User-facing desktop-engine conflict/deletion resolution on the phone.
+- [ ] UDP discovery on Android (desktop-to-desktop only today).

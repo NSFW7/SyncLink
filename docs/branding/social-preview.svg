@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" role="img" aria-label="SyncLink social preview">
+  <rect width="1280" height="640" fill="#0B2239"/>
+  <circle cx="1180" cy="40" r="280" fill="#12365C"/>
+  <circle cx="40" cy="620" r="210" fill="#0E2C49"/>
+  <g transform="translate(110,244)">
+    <path d="M8 48 A46 46 0 0 1 100 48" fill="none" stroke="#FFFFFF" stroke-width="13" stroke-linecap="round"/>
+    <path d="M82 24 L108 48 L82 72 Z" fill="#FFB020"/>
+    <path d="M100 118 A46 46 0 0 1 8 118" fill="none" stroke="#7FB3FF" stroke-width="13" stroke-linecap="round"/>
+    <path d="M26 94 L0 118 L26 142 Z" fill="#FFFFFF"/>
+  </g>
+  <text x="280" y="306" font-family="DejaVu Sans, Arial, sans-serif" font-size="118" font-weight="700" fill="#FFFFFF">SyncLink</text>
+  <text x="286" y="372" font-family="DejaVu Sans, Arial, sans-serif" font-size="40" fill="#BFD3EA">Your files. Your devices. Your network.</text>
+  <text x="286" y="430" font-family="DejaVu Sans, Arial, sans-serif" font-size="27" fill="#7FB3FF">Offline Android to desktop file transfer — no cloud, no internet</text>
+  <text x="286" y="492" font-family="DejaVu Sans, Arial, sans-serif" font-size="23" fill="#5E83AD">Kotlin · Python · AES-256-GCM · SHA-256 verified</text>
+</svg>

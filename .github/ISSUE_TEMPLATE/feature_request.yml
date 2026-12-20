@@ -1,0 +1,32 @@
+name: Feature request
+description: Suggest an improvement for SyncLink
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: User problem
+      description: What are you trying to do that SyncLink does not support today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior you would like, including Android and desktop sides if applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      validations:
+        required: false
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context
+      description: Keep in mind SyncLink is offline-first; cloud/internet features are out of scope.
+    validations:
+      required: false

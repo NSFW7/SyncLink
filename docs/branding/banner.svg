@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" role="img" aria-label="SyncLink banner">
+  <rect width="1200" height="360" rx="24" fill="#0B2239"/>
+  <circle cx="1080" cy="40" r="180" fill="#12365C"/>
+  <circle cx="80" cy="340" r="140" fill="#0E2C49"/>
+  <!-- sync arrows mark -->
+  <g transform="translate(86,118)">
+    <path d="M6 36 A34 34 0 0 1 74 36" fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+    <path d="M62 18 L84 36 L62 54 Z" fill="#FFB020"/>
+    <path d="M74 88 A34 34 0 0 1 6 88" fill="none" stroke="#7FB3FF" stroke-width="10" stroke-linecap="round"/>
+    <path d="M18 70 L-4 88 L18 106 Z" fill="#FFFFFF"/>
+  </g>
+  <text x="210" y="172" font-family="DejaVu Sans, Arial, sans-serif" font-size="84" font-weight="700" fill="#FFFFFF">SyncLink</text>
+  <text x="214" y="224" font-family="DejaVu Sans, Arial, sans-serif" font-size="30" fill="#BFD3EA">Your files. Your devices. Your network.</text>
+  <text x="214" y="268" font-family="DejaVu Sans, Arial, sans-serif" font-size="20" fill="#7FB3FF">Offline Android ↔ desktop file transfer over your local network</text>
+  <!-- phone glyph -->
+  <g transform="translate(930,96)">
+    <rect x="0" y="0" width="84" height="168" rx="14" fill="none" stroke="#FFFFFF" stroke-width="6"/>
+    <rect x="12" y="18" width="60" height="116" rx="4" fill="#12365C"/>
+    <circle cx="42" cy="152" r="5" fill="#FFB020"/>
+  </g>
+  <!-- desktop glyph -->
+  <g transform="translate(824,150)">
+    <rect x="0" y="0" width="150" height="96" rx="8" fill="none" stroke="#7FB3FF" stroke-width="6"/>
+    <rect x="14" y="14" width="122" height="68" rx="3" fill="#12365C"/>
+    <path d="M54 106 L96 106 L88 122 L62 122 Z" fill="#7FB3FF"/>
+  </g>
+  <!-- transfer arrows between glyphs -->
+  <path d="M1018 176 L1086 176" stroke="#FFB020" stroke-width="8" stroke-linecap="round" fill="none"/>
+  <path d="M1074 164 L1090 176 L1074 188 Z" fill="#FFB020"/>
+  <path d="M1086 206 L1018 206" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" fill="none"/>
+  <path d="M1030 194 L1014 206 L1030 218 Z" fill="#FFFFFF"/>
+</svg>

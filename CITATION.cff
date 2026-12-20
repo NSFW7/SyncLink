@@ -1,0 +1,13 @@
+cff-version: 1.2.0
+title: SyncLink
+message: >-
+  If you use SyncLink, please cite the project repository.
+abstract: >-
+  SyncLink transfers files between Android and desktop devices over the
+  local network using an encrypted, authenticated connection. No cloud
+  storage or internet connection is required.
+version: 0.5.0
+license: MIT
+repository-code: https://github.com/OWNER/REPO
+authors:
+  - name: SyncLink contributors
