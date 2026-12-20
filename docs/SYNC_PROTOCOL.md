@@ -434,8 +434,24 @@ them receives an `error` frame instead of data.
   timestamps. `upload`/`download` items go through the existing verified
   `file_put` / `file_request` paths once applied.
 
-Not yet implemented: deletion and conflict decisions (`confirm_delete`,
-`restore`, `keep_android`, `keep_desktop`, `keep_both`) are rejected by the
-desktop for now, and the Android-side manifest/plan/apply UI is still
-pending. The desktop implements preview, apply for transfers and baselines,
-item acknowledgement and cancellation.
+Resolution semantics on the desktop:
+
+* `delete_desktop` + `confirm_delete`: the desktop copy is moved to
+  `.synclink/quarantine` (never unlinked) and both sides are marked deleted.
+* `delete_desktop` + `restore`: a `download` is approved so the phone gets the
+  copy back.
+* `delete_android` + `confirm_delete`: a `delete_android` item is approved;
+  the phone deletes its copy and acknowledges it.
+* `delete_android` + `restore`: an `upload` is approved so the desktop gets the
+  copy back.
+* `keep_android`: the desktop copy is quarantined and an `upload` is approved.
+* `keep_desktop`: a `download` is approved; the phone replaces its copy.
+* `keep_both`: the desktop copy is moved to a unique variant name
+  (`name (desktop copy).ext`) and an `upload` is approved; the next preview
+  offers the variant to the phone.
+* An item whose desktop snapshot changed after the preview becomes `stale`
+  and is never applied.
+
+Not yet implemented: the Android-side manifest/plan/apply UI. The desktop
+implements preview, apply, conflict and deletion resolution, item
+acknowledgement and cancellation.

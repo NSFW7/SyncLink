@@ -286,7 +286,12 @@ class SyncEngine:
                 if info is not None:
                     resolved_version = max(int(version), previous.version if previous else 1)
                     state = state_from_info(
-                        pair_id, rel_path, side, info, resolved_version
+                        pair_id,
+                        rel_path,
+                        side,
+                        info,
+                        resolved_version,
+                        deleted_at=deleted_at,
                     )
                 elif deleted_at is not None and previous is not None:
                     state = state_from_info(

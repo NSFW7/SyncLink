@@ -21,8 +21,14 @@ from shared.constants import (
     SIDE_ANDROID,
     SIDE_DESKTOP,
     SYNC_ACTION_BASELINE,
+    SYNC_ACTION_DELETE_ANDROID,
     SYNC_ACTION_DOWNLOAD,
     SYNC_ACTION_UPLOAD,
+    SYNC_DECISION_CONFIRM_DELETE,
+    SYNC_DECISION_KEEP_ANDROID,
+    SYNC_DECISION_KEEP_BOTH,
+    SYNC_DECISION_KEEP_DESKTOP,
+    SYNC_DECISION_RESTORE,
     SYNC_ITEM_STALE,
     SYNC_PLAN_CANCELLED,
     SYNC_PLAN_DONE,
@@ -385,3 +391,169 @@ def test_ack_with_wrong_hash_is_rejected(devices):
 
     with pytest.raises(PeerError, match="does not match"):
         ack_item(connection, pair_id, plan_id, "phone.txt", sha256="b" * 64)
+
+
+def quarantine_files(device):
+    folder = device.other / ".synclink" / "quarantine"
+    return sorted(folder.iterdir()) if folder.is_dir() else []
+
+
+def test_confirm_delete_quarantines_desktop_copy(devices):
+    a, b = devices
+    write_file(b.other / "gone.txt", "still here")
+    connection, pair_id = connected(a, b)
+    seed_android_state(
+        b.engine, b.pair.id, a.manager.device_id, "gone.txt", sha256_file(b.other / "gone.txt")
+    )
+    _, plan_pages = collect_plan(connection, pair_id, [])
+    plan_id = plan_pages[0].payload["plan_id"]
+
+    result = apply_plan(
+        connection,
+        pair_id,
+        plan_id,
+        decisions=[{"rel_path": "gone.txt", "decision": SYNC_DECISION_CONFIRM_DELETE}],
+    )
+    assert result.payload["status"] == SYNC_PLAN_DONE
+    assert not (b.other / "gone.txt").exists()
+    quarantined = quarantine_files(b)
+    assert len(quarantined) == 1
+    assert quarantined[0].read_text() == "still here"
+    states = b.engine.db.get_android_states(b.pair.id, a.manager.device_id)
+    assert states[("gone.txt", SIDE_ANDROID)].deleted_at is not None
+
+
+def test_restore_deleted_on_android_approves_download(devices):
+    a, b = devices
+    write_file(b.other / "gone.txt", "restore me")
+    connection, pair_id = connected(a, b)
+    seed_android_state(
+        b.engine, b.pair.id, a.manager.device_id, "gone.txt", sha256_file(b.other / "gone.txt")
+    )
+    _, plan_pages = collect_plan(connection, pair_id, [])
+    plan_id = plan_pages[0].payload["plan_id"]
+
+    result = apply_plan(
+        connection,
+        pair_id,
+        plan_id,
+        decisions=[{"rel_path": "gone.txt", "decision": SYNC_DECISION_RESTORE}],
+    )
+    approved = result.payload["approved_items"]
+    assert len(approved) == 1
+    assert approved[0]["action"] == SYNC_ACTION_DOWNLOAD
+
+    digest = sha256_file(b.other / "gone.txt")
+    temp = a.root / "restored.txt"
+    connection.download(pair_id, "gone.txt", digest, new_transfer_id(), temp)
+    ack = ack_item(connection, pair_id, plan_id, "gone.txt", sha256=digest)
+    assert ack.payload["status"] == SYNC_PLAN_DONE
+
+
+def test_confirm_delete_on_android(devices):
+    a, b = devices
+    write_file(a.other / "gone.txt", "phone copy")
+    connection, pair_id = connected(a, b)
+    seed_android_state(
+        b.engine,
+        b.pair.id,
+        a.manager.device_id,
+        "gone.txt",
+        sha256_file(a.other / "gone.txt"),
+        side=SIDE_DESKTOP,
+    )
+    _, plan_pages = collect_plan(connection, pair_id, manifest_from_folder(a.other))
+    plan_id = plan_pages[0].payload["plan_id"]
+
+    result = apply_plan(
+        connection,
+        pair_id,
+        plan_id,
+        decisions=[{"rel_path": "gone.txt", "decision": SYNC_DECISION_CONFIRM_DELETE}],
+    )
+    approved = result.payload["approved_items"]
+    assert len(approved) == 1
+    assert approved[0]["action"] == SYNC_ACTION_DELETE_ANDROID
+
+    ack = ack_item(connection, pair_id, plan_id, "gone.txt")
+    assert ack.payload["status"] == SYNC_PLAN_DONE
+    states = b.engine.db.get_android_states(b.pair.id, a.manager.device_id)
+    assert states[("gone.txt", SIDE_ANDROID)].deleted_at is not None
+
+
+def test_conflict_keep_android_quarantines_and_approves_upload(devices):
+    a, b = devices
+    write_file(a.other / "file.txt", "phone version")
+    write_file(b.other / "file.txt", "desktop version")
+    connection, pair_id = connected(a, b)
+    _, plan_pages = collect_plan(connection, pair_id, manifest_from_folder(a.other))
+    plan_id = plan_pages[0].payload["plan_id"]
+
+    result = apply_plan(
+        connection,
+        pair_id,
+        plan_id,
+        decisions=[{"rel_path": "file.txt", "decision": SYNC_DECISION_KEEP_ANDROID}],
+    )
+    approved = result.payload["approved_items"]
+    assert approved[0]["action"] == SYNC_ACTION_UPLOAD
+    assert not (b.other / "file.txt").exists()
+    assert quarantine_files(b)[0].read_text() == "desktop version"
+
+    phone_hash = sha256_file(a.other / "file.txt")
+    connection.upload(
+        pair_id, a.other / "file.txt", "file.txt", phone_hash, new_transfer_id()
+    )
+    ack = ack_item(connection, pair_id, plan_id, "file.txt", sha256=phone_hash)
+    assert ack.payload["status"] == SYNC_PLAN_DONE
+    assert (b.other / "file.txt").read_text() == "phone version"
+
+
+def test_conflict_keep_desktop_approves_download(devices):
+    a, b = devices
+    write_file(a.other / "file.txt", "phone version")
+    write_file(b.other / "file.txt", "desktop version")
+    connection, pair_id = connected(a, b)
+    _, plan_pages = collect_plan(connection, pair_id, manifest_from_folder(a.other))
+    plan_id = plan_pages[0].payload["plan_id"]
+
+    result = apply_plan(
+        connection,
+        pair_id,
+        plan_id,
+        decisions=[{"rel_path": "file.txt", "decision": SYNC_DECISION_KEEP_DESKTOP}],
+    )
+    approved = result.payload["approved_items"]
+    assert approved[0]["action"] == SYNC_ACTION_DOWNLOAD
+    assert (b.other / "file.txt").read_text() == "desktop version"
+
+
+def test_conflict_keep_both_moves_desktop_copy(devices):
+    a, b = devices
+    write_file(a.other / "file.txt", "phone version")
+    write_file(b.other / "file.txt", "desktop version")
+    connection, pair_id = connected(a, b)
+    _, plan_pages = collect_plan(connection, pair_id, manifest_from_folder(a.other))
+    plan_id = plan_pages[0].payload["plan_id"]
+
+    result = apply_plan(
+        connection,
+        pair_id,
+        plan_id,
+        decisions=[{"rel_path": "file.txt", "decision": SYNC_DECISION_KEEP_BOTH}],
+    )
+    approved = result.payload["approved_items"]
+    assert approved[0]["action"] == SYNC_ACTION_UPLOAD
+    assert not (b.other / "file.txt").exists()
+    assert (b.other / "file (desktop copy).txt").read_text() == "desktop version"
+
+
+def test_conflict_requires_explicit_decision(devices):
+    a, b = devices
+    write_file(a.other / "file.txt", "phone version")
+    write_file(b.other / "file.txt", "desktop version")
+    connection, pair_id = connected(a, b)
+    _, plan_pages = collect_plan(connection, pair_id, manifest_from_folder(a.other))
+
+    with pytest.raises(PeerError, match="explicit decision"):
+        apply_plan(connection, pair_id, plan_pages[0].payload["plan_id"])

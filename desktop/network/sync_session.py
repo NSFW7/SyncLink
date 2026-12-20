@@ -13,11 +13,13 @@ import json
 import threading
 import time
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 from shared.constants import (
     EVENT_DELETED,
     EVENT_MODIFIED,
+    EVENT_RESOLVED,
     EVENT_TRANSFERRED,
     MAX_SYNC_MANIFEST_ENTRIES,
     MAX_SYNC_MANIFESTS_PER_PEER,
@@ -29,10 +31,18 @@ from shared.constants import (
     MSG_SYNC_PLAN,
     MSG_SYNC_RESULT,
     SYNC_ACTION_BASELINE,
+    SYNC_ACTION_CONFLICT,
+    SYNC_ACTION_DELETE_ANDROID,
+    SYNC_ACTION_DELETE_DESKTOP,
     SYNC_ACTION_DOWNLOAD,
     SYNC_ACTION_SKIP,
     SYNC_ACTION_UPLOAD,
     SYNC_DECISION_APPLY,
+    SYNC_DECISION_CONFIRM_DELETE,
+    SYNC_DECISION_KEEP_ANDROID,
+    SYNC_DECISION_KEEP_BOTH,
+    SYNC_DECISION_KEEP_DESKTOP,
+    SYNC_DECISION_RESTORE,
     SYNC_DECISION_SKIP,
     SYNC_DECISIONS,
     SYNC_ITEM_APPROVED,
@@ -53,11 +63,18 @@ from shared.protocol import Message, make_message
 from shared.sync_protocol import (
     SyncPlanItem,
     SyncPlanSummary,
+    SyncSideSnapshot,
     is_valid_session_id,
     parse_manifest_page,
 )
 
-from ..file_safety import inspect_file, safe_join, validate_relative_path
+from ..file_safety import (
+    atomic_replace,
+    inspect_file,
+    safe_join,
+    safe_quarantine,
+    validate_relative_path,
+)
 from ..hashing import is_valid_hash, sha256_file
 
 
@@ -219,6 +236,36 @@ class SyncSessionHandler:
         return FileInfo(
             rel_path, int(snapshot.size or 0), int(snapshot.mtime_ns or 0), snapshot.sha256
         )
+
+    @staticmethod
+    def _history_info(rel_path: str, snapshot: SyncSideSnapshot) -> FileInfo | None:
+        """Keep the last known hash even when the file is already gone."""
+        if snapshot.sha256 is None:
+            return None
+        return FileInfo(
+            rel_path, int(snapshot.size or 0), int(snapshot.mtime_ns or 0), snapshot.sha256
+        )
+
+    @staticmethod
+    def _snapshot_matches(current: FileInfo | None, expected: SyncSideSnapshot) -> bool:
+        if expected.exists:
+            return (
+                current is not None
+                and expected.sha256 is not None
+                and current.sha256 == expected.sha256
+            )
+        return current is None
+
+    @staticmethod
+    def _variant_path(root: str, rel_path: str, label: str, reserved: set[str]) -> str:
+        path = Path(rel_path)
+        suffix = f" ({label})"
+        candidate = f"{path.stem}{suffix}{path.suffix}"
+        counter = 2
+        while candidate in reserved or safe_join(root, candidate).exists():
+            candidate = f"{path.stem}{suffix} {counter}{path.suffix}"
+            counter += 1
+        return validate_relative_path(candidate)
 
     @staticmethod
     def _parse_decisions(raw: Any) -> dict[str, str]:
@@ -390,9 +437,150 @@ class SyncSessionHandler:
             if decision == SYNC_DECISION_SKIP:
                 updated.append(replace(item, status=SYNC_ITEM_SKIPPED))
                 continue
-            raise SyncSessionError(
-                "deletion and conflict decisions are not available yet; skip this item"
-            )
+            version = max(item.desktop.version, item.android.version, 1) + 1
+
+            if item.action in (SYNC_ACTION_DELETE_DESKTOP, SYNC_ACTION_DELETE_ANDROID):
+                if decision not in (SYNC_DECISION_CONFIRM_DELETE, SYNC_DECISION_RESTORE):
+                    raise SyncSessionError(f"invalid decision for {item.rel_path}")
+                current = inspect_file(desktop_root, item.rel_path, self.manager.logger)
+                expected = (
+                    item.desktop
+                    if item.action == SYNC_ACTION_DELETE_DESKTOP
+                    else SyncSideSnapshot(exists=False)
+                )
+                if not self._snapshot_matches(current, expected):
+                    updated.append(
+                        replace(
+                            item,
+                            status=SYNC_ITEM_STALE,
+                            detail="The desktop copy changed after the preview; request a new preview.",
+                        )
+                    )
+                    continue
+                if decision == SYNC_DECISION_CONFIRM_DELETE:
+                    if item.action == SYNC_ACTION_DELETE_DESKTOP:
+                        safe_quarantine(desktop_root, item.rel_path, self.manager.logger)
+                        self.manager.engine.update_android_baseline(
+                            pair_id,
+                            peer_id,
+                            item.rel_path,
+                            desktop=self._history_info(item.rel_path, item.desktop),
+                            android=self._history_info(item.rel_path, item.android),
+                            version=max(item.desktop.version, item.android.version, 1),
+                            deleted_at=now,
+                        )
+                        self.manager.db.add_history(
+                            pair_id,
+                            item.rel_path,
+                            EVENT_DELETED,
+                            json.dumps(
+                                {
+                                    "side": "desktop",
+                                    "note": "deletion confirmed; copy quarantined",
+                                }
+                            ),
+                        )
+                        updated.append(replace(item, status=SYNC_ITEM_DONE))
+                        desktop_items.append(
+                            {
+                                "rel_path": item.rel_path,
+                                "action": SYNC_ACTION_DELETE_DESKTOP,
+                                "status": SYNC_ITEM_DONE,
+                            }
+                        )
+                        continue
+                    approved_item = replace(
+                        item,
+                        status=SYNC_ITEM_APPROVED,
+                        detail="The phone deletes this file after confirmation.",
+                    )
+                elif item.action == SYNC_ACTION_DELETE_DESKTOP:
+                    approved_item = replace(
+                        item,
+                        action=SYNC_ACTION_DOWNLOAD,
+                        status=SYNC_ITEM_APPROVED,
+                        next_version=version,
+                        detail="Restoring the copy that was deleted on the phone.",
+                    )
+                else:
+                    approved_item = replace(
+                        item,
+                        action=SYNC_ACTION_UPLOAD,
+                        status=SYNC_ITEM_APPROVED,
+                        next_version=version,
+                        detail="Restoring the copy that was deleted on the desktop.",
+                    )
+                approved.append(approved_item)
+                updated.append(approved_item)
+                continue
+
+            # Conflict resolution.
+            if item.action == SYNC_ACTION_CONFLICT:
+                current = inspect_file(desktop_root, item.rel_path, self.manager.logger)
+                if decision in (
+                    SYNC_DECISION_KEEP_ANDROID,
+                    SYNC_DECISION_KEEP_DESKTOP,
+                    SYNC_DECISION_KEEP_BOTH,
+                ) and not self._snapshot_matches(current, item.desktop):
+                    updated.append(
+                        replace(
+                            item,
+                            status=SYNC_ITEM_STALE,
+                            detail="The desktop copy changed after the preview; request a new preview.",
+                        )
+                    )
+                    continue
+                if decision == SYNC_DECISION_KEEP_ANDROID:
+                    safe_quarantine(desktop_root, item.rel_path, self.manager.logger)
+                    approved_item = replace(
+                        item,
+                        action=SYNC_ACTION_UPLOAD,
+                        status=SYNC_ITEM_APPROVED,
+                        next_version=version,
+                        desktop=SyncSideSnapshot(exists=False),
+                        detail="Keeping the phone copy; the desktop copy was quarantined.",
+                    )
+                elif decision == SYNC_DECISION_KEEP_DESKTOP:
+                    approved_item = replace(
+                        item,
+                        action=SYNC_ACTION_DOWNLOAD,
+                        status=SYNC_ITEM_APPROVED,
+                        next_version=version,
+                        detail="Keeping the desktop copy; the phone copy is replaced.",
+                    )
+                elif decision == SYNC_DECISION_KEEP_BOTH:
+                    reserved = known | {entry.rel_path for entry in items}
+                    variant = self._variant_path(
+                        desktop_root, item.rel_path, "desktop copy", reserved
+                    )
+                    atomic_replace(
+                        safe_join(desktop_root, item.rel_path),
+                        safe_join(desktop_root, variant),
+                    )
+                    self.manager.db.add_history(
+                        pair_id,
+                        item.rel_path,
+                        EVENT_RESOLVED,
+                        json.dumps(
+                            {"resolution": "keep_both", "desktop_copy": variant},
+                            sort_keys=True,
+                        ),
+                    )
+                    approved_item = replace(
+                        item,
+                        action=SYNC_ACTION_UPLOAD,
+                        status=SYNC_ITEM_APPROVED,
+                        next_version=version,
+                        desktop=SyncSideSnapshot(exists=False),
+                        detail=f"Desktop version kept as {variant}; the phone copy uploads next.",
+                    )
+                else:
+                    raise SyncSessionError(f"invalid decision for {item.rel_path}")
+                approved.append(approved_item)
+                updated.append(approved_item)
+                continue
+
+            raise SyncSessionError(f"unsupported plan item for {item.rel_path}")
 
         remaining = sum(1 for item in updated if item.status == SYNC_ITEM_APPROVED)
         new_status = SYNC_PLAN_DONE if remaining == 0 else SYNC_PLAN_APPLYING
@@ -428,60 +616,97 @@ class SyncSessionHandler:
         item = items[index]
         if item.status != SYNC_ITEM_APPROVED:
             raise SyncSessionError("item is not awaiting an acknowledgement")
-        if item.action not in (SYNC_ACTION_UPLOAD, SYNC_ACTION_DOWNLOAD):
+        if item.action not in (
+            SYNC_ACTION_UPLOAD,
+            SYNC_ACTION_DOWNLOAD,
+            SYNC_ACTION_DELETE_ANDROID,
+        ):
             raise SyncSessionError("item cannot be acknowledged by the phone")
-        expected = item.android.sha256 if item.action == SYNC_ACTION_UPLOAD else item.desktop.sha256
 
-        if ack_status == "ok":
-            digest = message.payload.get("sha256")
-            if (
-                not is_valid_hash(digest)
-                or expected is None
-                or str(digest).lower() != expected.lower()
-            ):
-                raise SyncSessionError("acknowledged hash does not match the plan")
-            _, desktop_root = self.manager.db.roots_for_pair(pair_id)
-            desktop_info = inspect_file(desktop_root, rel_path, self.manager.logger)
-            if desktop_info is None or desktop_info.sha256 != expected:
-                raise SyncSessionError("desktop copy is missing or changed")
-            if item.action == SYNC_ACTION_UPLOAD:
-                android_info = FileInfo(
-                    rel_path,
-                    int(item.android.size or desktop_info.size),
-                    int(item.android.mtime_ns or 0),
-                    expected,
+        if item.action == SYNC_ACTION_DELETE_ANDROID:
+            if ack_status != "ok":
+                detail = message.payload.get("detail")
+                items[index] = replace(
+                    item,
+                    status=SYNC_ITEM_FAILED,
+                    detail=str(detail or "deletion failed")[:500],
                 )
             else:
-                android_info = FileInfo(rel_path, desktop_info.size, 0, expected)
-            self.manager.engine.update_android_baseline(
-                pair_id,
-                peer_id,
-                rel_path,
-                desktop=desktop_info,
-                android=android_info,
-                version=item.next_version or 1,
-            )
-            self.manager.db.add_history(
-                pair_id,
-                rel_path,
-                EVENT_TRANSFERRED,
-                json.dumps(
-                    {
-                        "action": item.action,
-                        "hash": expected,
-                        "version": item.next_version or 1,
-                    },
-                    sort_keys=True,
-                ),
-            )
-            items[index] = replace(item, status=SYNC_ITEM_DONE)
+                _, desktop_root = self.manager.db.roots_for_pair(pair_id)
+                if inspect_file(desktop_root, rel_path, self.manager.logger) is not None:
+                    raise SyncSessionError("desktop copy appeared; request a new preview")
+                self.manager.engine.update_android_baseline(
+                    pair_id,
+                    peer_id,
+                    rel_path,
+                    desktop=self._history_info(rel_path, item.desktop),
+                    android=self._history_info(rel_path, item.android),
+                    version=max(item.desktop.version, item.android.version, 1),
+                    deleted_at=utc_now_iso(),
+                )
+                self.manager.db.add_history(
+                    pair_id,
+                    rel_path,
+                    EVENT_DELETED,
+                    json.dumps({"side": "android", "note": "deletion acknowledged"}),
+                )
+                items[index] = replace(item, status=SYNC_ITEM_DONE)
         else:
-            detail = message.payload.get("detail")
-            items[index] = replace(
-                item,
-                status=SYNC_ITEM_FAILED,
-                detail=str(detail or "transfer failed")[:500],
+            expected = (
+                item.android.sha256
+                if item.action == SYNC_ACTION_UPLOAD
+                else item.desktop.sha256
             )
+            if ack_status == "ok":
+                digest = message.payload.get("sha256")
+                if (
+                    not is_valid_hash(digest)
+                    or expected is None
+                    or str(digest).lower() != expected.lower()
+                ):
+                    raise SyncSessionError("acknowledged hash does not match the plan")
+                _, desktop_root = self.manager.db.roots_for_pair(pair_id)
+                desktop_info = inspect_file(desktop_root, rel_path, self.manager.logger)
+                if desktop_info is None or desktop_info.sha256 != expected:
+                    raise SyncSessionError("desktop copy is missing or changed")
+                if item.action == SYNC_ACTION_UPLOAD:
+                    android_info = FileInfo(
+                        rel_path,
+                        int(item.android.size or desktop_info.size),
+                        int(item.android.mtime_ns or 0),
+                        expected,
+                    )
+                else:
+                    android_info = FileInfo(rel_path, desktop_info.size, 0, expected)
+                self.manager.engine.update_android_baseline(
+                    pair_id,
+                    peer_id,
+                    rel_path,
+                    desktop=desktop_info,
+                    android=android_info,
+                    version=item.next_version or 1,
+                )
+                self.manager.db.add_history(
+                    pair_id,
+                    rel_path,
+                    EVENT_TRANSFERRED,
+                    json.dumps(
+                        {
+                            "action": item.action,
+                            "hash": expected,
+                            "version": item.next_version or 1,
+                        },
+                        sort_keys=True,
+                    ),
+                )
+                items[index] = replace(item, status=SYNC_ITEM_DONE)
+            else:
+                detail = message.payload.get("detail")
+                items[index] = replace(
+                    item,
+                    status=SYNC_ITEM_FAILED,
+                    detail=str(detail or "transfer failed")[:500],
+                )
 
         remaining = sum(1 for entry in items if entry.status == SYNC_ITEM_APPROVED)
         new_status = SYNC_PLAN_DONE if remaining == 0 else SYNC_PLAN_APPLYING
