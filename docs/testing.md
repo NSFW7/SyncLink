@@ -26,9 +26,9 @@ storage), and Stage 6 synchronization (pure planner decisions, manifest/plan
 validation and paging, TCP manifest → plan → apply → ack sessions, stale
 items, blocked mass deletion, upload destination race, sync invites).
 
-Stage 6 baseline on macOS: **145 tests, 145 passed**. This includes the two
-UDP discovery tests, which now share the discovery port through
-`SO_REUSEPORT`.
+Stage 6 baseline: **145 tests, 145 passed** on macOS, and the same suite is
+green in GitHub Actions on Ubuntu. This includes the two UDP discovery tests,
+which share the discovery port through `SO_REUSEPORT`.
 
 ## Android JVM tests
 
@@ -40,17 +40,13 @@ From `android/` (JDK 17, Android SDK 34):
 ./gradlew :app:lintDebug   # needs network on first run to fetch lint deps
 ```
 
-Stage 5 baseline: **45 passed, 0 failed** — Stage 1 crypto interop vectors
-(10), Stage 4 folder registry/navigation/models (22), Stage 5 transfer
-models/sanitizers/SHA-256/persistence (13). `lintDebug` passed.
+Stage 6 baseline: **60 passed, 0 failed, 0 skipped** (45 from Stages 1–5 plus
+15 sync tests for models, path rules, index diffing, the SAF scanner with fake
+sources and the apply engine with a fake transport/runner). The debug APK
+builds and `lintDebug` passes with **0 errors and 24 warnings**. The same
+Gradle tasks are green in GitHub Actions.
 
-Stage 6 adds JVM tests for the sync models, path rules, index diffing, SAF
-scanner (with fake sources) and apply engine (with a fake transport/runner).
-They are included in `android/app/src/test/.../sync/` but the Stage 6 Android
-build has not been run yet in this environment, so their count is not part of a
-verified baseline.
-
-## Physical-device testing (Stage 5 baseline)
+## Physical-device testing
 
 Performed on a Samsung Galaxy S7 (SM-G930V, Android 8.0 / API 26) against a
 Kali Linux desktop over a phone hotspot. Each item was verified with SHA-256
@@ -72,6 +68,10 @@ comparison between source and destination where applicable:
 
 Not physically forced: phone-storage exhaustion and live permission
 revocation (covered by automated tests/code paths instead).
+
+Stage 6 synchronization was tested on physical devices by the project owner,
+who reports successful two-way sync, conflict handling and deletion tests.
+Device models and Android versions are not published yet.
 
 ## CI
 

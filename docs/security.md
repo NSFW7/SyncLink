@@ -46,7 +46,9 @@ desktop, Bouncy Castle on Android) — SyncLink does not hand-roll primitives.
   share it publicly or reuse it.
 - Keep the desktop service on trusted networks; TCP 47821 has no meaning
   beyond the LAN — do not port-forward it to the internet.
-- downloads/uploads require explicit overwrite confirmation; overwriting is
-  the only destructive operation and it is always user-confirmed.
+- overwrites, conflict resolutions and deletions are always user-confirmed.
+  The desktop quarantines deleted or displaced files under
+  `.synclink/quarantine` instead of unlinking them, synchronization plans
+  expire, and 20 or more proposed deletions block the plan.
 - To un-trust a device, remove its row from the desktop `devices` table
   (see SECURITY.md limitations).

@@ -62,8 +62,9 @@ opening a public issue.
 ## Requesting features
 
 Use the **Feature request** template. Explain the user problem first, then the
-proposed behavior. Note that automatic/background synchronization and cloud
-features are explicitly out of scope unless the roadmap changes.
+proposed behavior. Folder synchronization is preview-and-apply; unattended
+background synchronization, auto-apply and cloud features are out of scope
+unless the roadmap changes.
 
 ## Pull requests
 

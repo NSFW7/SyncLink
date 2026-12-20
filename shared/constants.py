@@ -4,8 +4,8 @@ from __future__ import annotations
 
 APP_NAME = "SyncLink"
 TAGLINE = "Your Offline Sync App"
-VERSION = "0.1.0"
-BUILD = "Network Sync v0.2"
+VERSION = "0.6.0"
+BUILD = "Stage 6"
 PROTOCOL_VERSION = 1
 
 DEFAULT_PORT = 47821

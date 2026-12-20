@@ -1,7 +1,33 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+// Release signing is read from an untracked android/keystore.properties file
+// or from environment variables. Nothing is hard-coded and nothing is logged.
+// When no credentials are present the release build stays unsigned instead of
+// failing, so CI and debug flows keep working.
+val keystoreProperties = Properties()
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+}
+
+fun signingValue(property: String, environment: String): String? =
+    keystoreProperties.getProperty(property) ?: System.getenv(environment)
+
+val releaseStoreFile = signingValue("storeFile", "SYNCLINK_KEYSTORE_FILE")
+val releaseStorePassword = signingValue("storePassword", "SYNCLINK_KEYSTORE_PASSWORD")
+val releaseKeyAlias = signingValue("keyAlias", "SYNCLINK_KEY_ALIAS")
+val releaseKeyPassword = signingValue("keyPassword", "SYNCLINK_KEY_PASSWORD")
+val releaseSigningReady =
+    releaseStoreFile != null && releaseStoreFile.isNotBlank() &&
+        !releaseStorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank() &&
+        file(releaseStoreFile).exists()
 
 android {
     namespace = "com.synclink.android"
@@ -12,14 +38,25 @@ android {
         applicationId = "com.synclink.android"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "0.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (releaseSigningReady) {
+            create("release") {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
     buildTypes {
         release {
+            signingConfig = if (releaseSigningReady) signingConfigs.getByName("release") else null
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

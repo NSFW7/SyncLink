@@ -4,7 +4,7 @@
 
 | Component | Requirement |
 | --- | --- |
-| Desktop OS | Linux (developed and tested on Kali Linux). Windows/macOS are **unverified**. |
+| Desktop OS | Linux (developed and tested on Kali Linux); macOS (Python suite verified); Windows **unverified**. |
 | Python | 3.10+ (developed/tested on 3.14) |
 | Android build | JDK 17, Android SDK platform 34, Gradle wrapper (bundled) |
 | Android device | Android 8.0 (API 26) or newer |

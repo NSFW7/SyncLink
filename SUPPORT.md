@@ -21,8 +21,9 @@ Need help with SyncLink? Start here.
   (remove pairing codes and any personal file names/paths you do not want to
   share).
 - **Feature requests:** use the *Feature request* template. Describe the user
-  problem first. Automatic/background synchronization is planned for a later
-  stage (see the roadmap in the README); cloud features are out of scope.
+  problem first. Folder synchronization is preview-and-apply only:
+  unattended/background synchronization and auto-apply are not implemented yet
+  (see the roadmap in the README); cloud features are out of scope.
 - **Questions / how-to:** use the *Question* issue template.
 - **Security vulnerabilities:** do **not** open a public issue — follow
   [SECURITY.md](SECURITY.md).

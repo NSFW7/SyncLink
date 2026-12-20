@@ -8,7 +8,9 @@ SyncLink transfers files directly between an Android phone and a desktop
 computer over your local network. Put both devices on the same Wi-Fi network —
 or connect the phone to a desktop-hosted hotspot — pair them once with a
 one-time code, and move files in either direction over an encrypted
-connection. No cloud storage, no account, and no internet connection required.
+connection. Stage 6 adds two-way folder synchronization between a phone
+folder and a desktop folder pair, always with a preview before anything is
+applied. No cloud storage, no account, and no internet connection required.
 
 ## Project status
 
@@ -19,7 +21,7 @@ connection. No cloud storage, no account, and no internet connection required.
 | 3 | Cross-platform pairing compatibility | Complete |
 | 4 | Android folder access (SAF) | Complete |
 | 5 | Bidirectional file transfer engine | Complete |
-| 6 | Two-way folder synchronization (preview → apply) | Implemented on desktop and Android — Android build pending verification |
+| 6 | Two-way folder synchronization (preview → apply) | Complete — automated tests pass on both platforms; physical-device testing owner-reported |
 
 This repository is being prepared for its first public release. See
 [docs/GITHUB_PUBLICATION_CHECKLIST.md](docs/GITHUB_PUBLICATION_CHECKLIST.md)
@@ -27,7 +29,7 @@ for the current publication-readiness state.
 
 ## Features
 
-Verified in the current codebase:
+Implemented in the current codebase:
 
 - **Android → desktop uploads** — pick files with the native Android picker,
   choose a desktop folder pair, stream in 64 KiB chunks; the desktop verifies
@@ -68,7 +70,8 @@ Verified in the current codebase:
   for files whose size and modification time are unchanged; the desktop folder
   watcher can send a rate-limited `sync_invite` hint to capable phones.
 
-Screenshots from the real Android app are in [docs/screenshots/](docs/screenshots/):
+Screenshots from the real Android app (Stage 5 UI) are in
+[docs/screenshots/](docs/screenshots/):
 
 <p>
   <img src="docs/screenshots/android-connected.png" alt="Android app connected to the desktop" width="210">
@@ -92,18 +95,21 @@ Screenshots from the real Android app are in [docs/screenshots/](docs/screenshot
 ```mermaid
 flowchart LR
     subgraph Phone["Android phone (Kotlin)"]
-        A["SAF folders<br/>uploads / downloads"]
+        A["SAF folders<br/>uploads / downloads / sync"]
         AV["MainViewModel + TransferService"]
+        SY["AndroidSyncEngine<br/>manifest → preview → apply"]
         PC["PeerClient<br/>X25519 + AES-GCM"]
-        A --- AV --- PC
+        A --- AV
+        AV --- SY
+        AV --- PC
     end
     subgraph Desktop["Desktop (Python)"]
-        SV["NetworkServer<br/>pairing + file operations"]
-        ENG["SyncEngine + SQLite<br/>pairs, journal, resume state"]
+        SV["NetworkServer<br/>pairing, file operations, sync sessions"]
+        ENG["SyncEngine + SQLite<br/>pairs, journal, plans, resume state"]
         FS["Folder pair roots<br/>verified temp files + atomic publish"]
         SV --- ENG --- FS
     end
-    PC -->|"TCP 47821, encrypted frames<br/>file_put / file_chunk / file_request"| SV
+    PC -->|"TCP 47821, encrypted frames<br/>file_put / file_chunk / file_request<br/>sync_manifest / sync_plan / sync_apply"| SV
 ```
 
 For details see [docs/architecture.md](docs/architecture.md) and the wire
@@ -177,6 +183,10 @@ Full instructions, including SDK setup and release-signing notes, are in
 7. **Reconnect:** just tap **Connect** again (no code). Interrupted transfers
    keep a Retry button and resume where safe.
 
+8. **Sync a folder pair:** tap **Sync Now**, choose the desktop folder pair and
+   the phone folder, review the preview, resolve any conflicts or deletions,
+   then tap **Apply**.
+
 Phone-hotspot pairing uses the same steps — hotspot clients must be able to
 reach the desktop on TCP 47821; manual IP entry is used because broadcast
 discovery (desktop-to-desktop only) is often blocked on hotspots. See
@@ -193,14 +203,14 @@ discovery (desktop-to-desktop only) is often blocked on hotspots. See
 ./gradlew :app:lintDebug   # optional; requires network on first run
 ```
 
-Current baseline: the Python suite has **145 tests, all passing on macOS**.
-The Stage 5 Android baseline was
-**45 JVM tests passed** with a working debug build and lint; Stage 6 adds
-Kotlin sync tests that are included but still need to be run on a machine with
-the Android toolchain. Stage 5 was additionally verified manually on a Samsung
-Galaxy S7 (Android 8.0) against the desktop over a phone hotspot, including
-uploads, downloads, cancellation, and disconnect/resume with SHA-256
-comparison. See [docs/testing.md](docs/testing.md).
+Current verification: **145 Python tests pass** (macOS, and Ubuntu in CI) and
+**60 Android JVM tests pass**, the debug APK builds, and `lintDebug` reports
+**0 errors / 24 warnings**. Both GitHub Actions jobs are green. Stage 5 was
+verified manually on a Samsung Galaxy S7 (Android 8.0) against the desktop over
+a phone hotspot, including uploads, downloads, cancellation, and
+disconnect/resume with SHA-256 comparison. The project owner reports successful
+physical-device testing of Stage 6 synchronization; device details are not
+published yet. See [docs/testing.md](docs/testing.md).
 
 ## Limitations
 
@@ -220,18 +230,20 @@ comparison. See [docs/testing.md](docs/testing.md).
 - **Identity key at rest:** the desktop Ed25519 private key (`identity.key`
   beside the database) has owner-only file permissions but is not encrypted.
 - **Same network only:** no cloud, relay, NAT traversal, or internet required
-  or used. Windows/macOS desktop support is **unverified** — development and
-  testing were done on Kali Linux.
+  or used. Development and physical-device testing were done on Kali Linux;
+  the Python suite also passes on macOS, but **Windows desktop support is
+  unverified**.
 
 More detail in [docs/architecture.md](docs/architecture.md) and
 [SECURITY.md](SECURITY.md).
 
 ## Roadmap
 
-- **Stage 6:** two-way folder synchronization with preview, conflict and
-  deletion resolution, on desktop and Android.
-- Later: automatic background monitoring and auto-apply for non-destructive
-  changes, plus a verified Stage 6 Android build on a physical device.
+- **Stage 6 (complete):** two-way folder synchronization with preview,
+  conflict and deletion resolution, on desktop and Android.
+- **Next:** automatic background monitoring and auto-apply for non-destructive
+  changes, UDP discovery on Android, Windows desktop verification, and a
+  signed public release.
 
 ## Contributing
 
@@ -246,5 +258,7 @@ the full text (Copyright (c) 2026 SyncLink contributors).
 
 ## Author
 
-SyncLink maintainers. (Author details to be confirmed by the project owner
-before publication.)
+NSFW7 (author and maintainer), with contributions from SyncLink contributors.
+
+- GitHub: https://github.com/NSFW7
+- Repository: https://github.com/NSFW7/SyncLink

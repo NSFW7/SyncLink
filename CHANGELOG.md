@@ -45,11 +45,17 @@ once publication is explicitly approved (see
 - UDP discovery could not run twice on one macOS host: `SO_REUSEADDR` alone
   does not allow sharing the port. `SO_REUSEPORT` is now set where available,
   and the first advertisement is sent immediately.
+- GitHub Actions: installed the Qt system libraries for the Python job, moved
+  the Android job to `android-actions/setup-android@v4`, and added lint to the
+  Gradle invocation.
 
 ### Verified
 
-- Python suite: 145 tests, all passing on macOS. The Stage 6 Android build and
-  its JVM tests are pending a machine with the Android toolchain.
+- Python suite: 145 tests passed (macOS and Ubuntu CI).
+- Android: 60 JVM tests passed, the debug APK builds, and `lintDebug` reports
+  0 errors / 24 warnings. Both GitHub Actions jobs are green.
+- The project owner reports successful Stage 6 synchronization, conflict and
+  deletion testing on physical devices.
 
 ## [0.5.0] — Stage 5: File Transfer Engine
 
