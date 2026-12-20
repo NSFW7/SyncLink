@@ -29,6 +29,7 @@ class DeviceInfo:
     public_key: str = ""
     address: str = ""
     last_seen: str = field(default_factory=utc_now_iso)
+    capabilities: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -39,10 +40,17 @@ class DeviceInfo:
             "public_key": self.public_key,
             "address": self.address,
             "last_seen": self.last_seen,
+            "capabilities": list(self.capabilities),
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "DeviceInfo":
+        raw_capabilities = data.get("capabilities")
+        capabilities = (
+            tuple(str(item) for item in raw_capabilities if isinstance(item, str))
+            if isinstance(raw_capabilities, list)
+            else ()
+        )
         return cls(
             device_id=str(data.get("device_id", "")),
             name=str(data.get("name", "Unknown device")),
@@ -51,6 +59,7 @@ class DeviceInfo:
             public_key=str(data.get("public_key", "")),
             address=str(data.get("address", "")),
             last_seen=str(data.get("last_seen") or utc_now_iso()),
+            capabilities=capabilities,
         )
 
 

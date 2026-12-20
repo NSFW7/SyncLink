@@ -13,6 +13,7 @@ from desktop.network.client import PeerError
 from shared.constants import (
     MSG_SYNC_APPLY,
     MSG_SYNC_CANCEL,
+    MSG_SYNC_INVITE,
     MSG_SYNC_ITEM_ACK,
     MSG_SYNC_MANIFEST,
     MSG_SYNC_MANIFEST_ACK,
@@ -557,3 +558,87 @@ def test_conflict_requires_explicit_decision(devices):
 
     with pytest.raises(PeerError, match="explicit decision"):
         apply_plan(connection, pair_id, plan_pages[0].payload["plan_id"])
+
+
+def test_sync_invite_reaches_capable_peer(devices):
+    a, b = devices
+    connection, _ = connected(a, b)
+    b.manager.bind_pair(b.pair.id, "phone-folder", a.manager.device_id)
+
+    assert b.manager.notify_folder_changed([b.pair.id]) == [b.pair.id]
+    invite = connection.wait_for(MSG_SYNC_INVITE)
+    assert invite.payload["pair_id"] == b.pair.id
+    assert invite.payload["folder_id"] == "phone-folder"
+
+    # Unsolicited frames must not desynchronise the encrypted session.
+    pong = connection.request(
+        make_message("ping", connection.local_info.device_id, "pair", {}), "pong"
+    )
+    assert pong.type == "pong"
+
+
+def test_sync_invite_requires_capability(devices):
+    a, b = devices
+    a.manager.capabilities = ()
+    connected(a, b)
+    b.manager.bind_pair(b.pair.id, "phone-folder", a.manager.device_id)
+
+    assert b.manager.notify_folder_changed([b.pair.id]) == []
+    assert b.manager.server.send_sync_invite(a.manager.device_id, b.pair.id) is False
+
+
+def test_sync_invite_is_rate_limited(devices):
+    a, b = devices
+    connection, _ = connected(a, b)
+    b.manager.bind_pair(b.pair.id, "phone-folder", a.manager.device_id)
+
+    assert b.manager.notify_folder_changed([b.pair.id]) == [b.pair.id]
+    assert b.manager.notify_folder_changed([b.pair.id]) == []
+    connection.wait_for(MSG_SYNC_INVITE)
+
+
+def test_expired_plan_cannot_be_applied(devices, monkeypatch):
+    a, b = devices
+    write_file(b.other / "desk.txt", "from desktop")
+    monkeypatch.setattr("desktop.sync_planner.SYNC_PLAN_TTL_SECONDS", -1)
+    connection, pair_id = connected(a, b)
+    _, plan_pages = collect_plan(connection, pair_id, [])
+    plan_id = plan_pages[0].payload["plan_id"]
+
+    with pytest.raises(PeerError, match="expired"):
+        apply_plan(connection, pair_id, plan_id)
+    assert b.engine.db.get_sync_plan(plan_id)["status"] == "expired"
+
+
+def test_decision_for_unknown_path_is_rejected(devices):
+    a, b = devices
+    write_file(b.other / "desk.txt", "from desktop")
+    connection, pair_id = connected(a, b)
+    _, plan_pages = collect_plan(connection, pair_id, [])
+
+    with pytest.raises(PeerError, match="unknown path"):
+        apply_plan(
+            connection,
+            pair_id,
+            plan_pages[0].payload["plan_id"],
+            decisions=[{"rel_path": "nope.txt", "decision": "skip"}],
+        )
+
+
+def test_item_cannot_be_acknowledged_twice(devices):
+    a, b = devices
+    write_file(a.other / "phone.txt", "from phone")
+    write_file(a.other / "phone2.txt", "second phone file")
+    connection, pair_id = connected(a, b)
+    _, plan_pages = collect_plan(connection, pair_id, manifest_from_folder(a.other))
+    plan_id = plan_pages[0].payload["plan_id"]
+    apply_plan(connection, pair_id, plan_id)
+
+    phone_hash = sha256_file(a.other / "phone.txt")
+    connection.upload(
+        pair_id, a.other / "phone.txt", "phone.txt", phone_hash, new_transfer_id()
+    )
+    ack_item(connection, pair_id, plan_id, "phone.txt", sha256=phone_hash)
+
+    with pytest.raises(PeerError, match="not awaiting"):
+        ack_item(connection, pair_id, plan_id, "phone.txt", sha256=phone_hash)

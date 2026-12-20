@@ -588,6 +588,7 @@ class SyncSessionHandler:
         self.manager.db.update_sync_plan(
             plan_id, new_status, [item.to_dict() for item in updated]
         )
+        self.manager.bind_pair(pair_id, str(plan["folder_id"]), peer_id)
         return self._result_message(
             pair_id,
             plan_id,

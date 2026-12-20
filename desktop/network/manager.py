@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from shared.constants import (
+    CAPABILITY_SYNC_V1,
     DEFAULT_DISCOVERY_PORT,
     DEFAULT_PORT,
     MSG_AUTH_ACK,
@@ -66,6 +67,7 @@ class NetworkManager:
         self._lock = threading.RLock()
         self._listeners: list[Any] = []
         self.sync_active = False
+        self.capabilities: tuple[str, ...] = (CAPABILITY_SYNC_V1,)
         engine.set_network(self)
 
     # ------------------------------------------------------------------ state
@@ -76,6 +78,7 @@ class NetworkManager:
             name=self.device_name,
             port=self.port,
             public_key=self.identity.public_key,
+            capabilities=tuple(self.capabilities),
         )
 
     @property
@@ -315,6 +318,25 @@ class NetworkManager:
             binding["remote_pair_id"],
             pair.name,
         )
+
+    def notify_folder_changed(self, pair_ids: Any) -> list[str]:
+        """Invite connected, capable peers to re-scan bound folders.
+
+        The phone decides whether to preview or apply anything; this only
+        announces that a folder changed.  Returns the pair ids notified.
+        """
+        notified: list[str] = []
+        for pair_id in pair_ids or []:
+            binding = self.db.get_remote_binding(str(pair_id))
+            if not binding:
+                continue
+            if self.server.send_sync_invite(
+                str(binding["peer_id"]),
+                str(pair_id),
+                str(binding["remote_pair_id"]),
+            ):
+                notified.append(str(pair_id))
+        return notified
 
     def sync_with_peer(self, pair_ids: Any = None):
         """Run the *existing* engine, substituting remote roots for the other side."""

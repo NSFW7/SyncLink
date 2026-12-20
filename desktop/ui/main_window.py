@@ -158,6 +158,9 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def _on_folder_changed(self, pair_ids) -> None:
+        network = getattr(self.engine, "network", None)
+        if network is not None:
+            network.notify_folder_changed(pair_ids or [])
         if self.busy or not self.engine.get_settings().auto_sync:
             return
         self.request_sync(pair_ids or None)

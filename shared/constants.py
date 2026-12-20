@@ -116,6 +116,7 @@ MSG_ERROR = "error"
 MSG_SYNC_MANIFEST = "sync_manifest"
 MSG_SYNC_MANIFEST_ACK = "sync_manifest_ack"
 MSG_SYNC_PLAN = "sync_plan"
+MSG_SYNC_INVITE = "sync_invite"
 MSG_SYNC_APPLY = "sync_apply"
 MSG_SYNC_ITEM_ACK = "sync_item_ack"
 MSG_SYNC_RESULT = "sync_result"
@@ -127,6 +128,11 @@ MAX_SYNC_PLAN_ITEMS = 50_000
 MAX_SYNC_MANIFESTS_PER_PEER = 4
 SYNC_PLAN_TTL_SECONDS = 600
 SYNC_MANIFEST_TTL_SECONDS = 300
+SYNC_INVITE_INTERVAL = 10.0
+
+# Advertised in DeviceInfo so a peer only receives unsolicited messages it
+# knows how to handle. Old clients ignore the field and never get invites.
+CAPABILITY_SYNC_V1 = "sync_v1"
 
 SIDE_DESKTOP = "desktop"
 SIDE_ANDROID = "android"

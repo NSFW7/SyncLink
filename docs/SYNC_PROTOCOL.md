@@ -280,9 +280,13 @@ All `base64url` values on the wire are canonical and **unpadded** (no trailing
   "protocol_version": 1,
   "public_key": "base64url Ed25519 raw public key (32 bytes)",
   "address": "IP from which an advertisement was received",
-  "last_seen": "2026-12-05T00:00:00Z"
+  "last_seen": "2026-12-05T00:00:00Z",
+  "capabilities": ["sync_v1"]
 }
 ```
+
+`capabilities` is optional. A peer must only receive unsolicited message
+types it advertised; clients that omit it never get them.
 
 ### 9.2 Discovery (UDP)
 
@@ -424,6 +428,11 @@ them receives an `error` frame instead of data.
   the remaining approved count.
 * Plan item `status`: `pending`, `approved`, `done`, `failed`, `skipped` or
   `stale`.
+* `sync_invite` (desktop → Android), unsolicited:
+  `{pair_id, folder_id, reason: "folder_changed"}`. Sent only to peers that
+  advertised the `sync_v1` capability, at most once per 10 seconds per pair,
+  when a bound desktop folder changes. It asks the phone to scan and preview;
+  it never applies anything.
 * `sync_cancel` (Android → desktop): `{plan_id}` answered by `sync_result`
   `{plan_id, status: "cancelled"}`.
 * Plans expire after 10 minutes and are superseded by a newer manifest from

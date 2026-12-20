@@ -14,10 +14,12 @@ import shutil
 import socket
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
 from shared.constants import (
+    CAPABILITY_SYNC_V1,
     HANDSHAKE_TIMEOUT,
     MAX_TRANSFER_BYTES,
     MSG_AUTH,
@@ -41,9 +43,11 @@ from shared.constants import (
     MSG_QUARANTINE,
     MSG_SYNC_APPLY,
     MSG_SYNC_CANCEL,
+    MSG_SYNC_INVITE,
     MSG_SYNC_ITEM_ACK,
     MSG_SYNC_MANIFEST,
     NETWORK_CHUNK_SIZE,
+    SYNC_INVITE_INTERVAL,
 )
 from shared.network_protocol import (
     DeviceInfo,
@@ -89,6 +93,8 @@ class NetworkServer:
         self._auth_failures: dict[str, tuple[int, float]] = {}
         self._connections: set[socket.socket] = set()
         self._lock = threading.RLock()
+        self._peer_sessions: dict[str, dict[str, Any]] = {}
+        self._last_invites: dict[tuple[str, str], float] = {}
         self.sync_sessions = SyncSessionHandler(manager)
 
     def start(self) -> None:
@@ -167,13 +173,56 @@ class NetworkServer:
         peer_id: str = "",
     ) -> None:
         try:
-            self._send(
-                connection,
-                make_message(MSG_ERROR, self.manager.device_id, peer_id or "pair", {"detail": detail}),
-                cipher,
-            )
+            with self._send_lock(peer_id):
+                self._send(
+                    connection,
+                    make_message(
+                        MSG_ERROR, self.manager.device_id, peer_id or "pair", {"detail": detail}
+                    ),
+                    cipher,
+                )
         except OSError:
             pass
+
+    def _send_lock(self, peer_id: str):
+        """Serialise encrypted writes (responses and unsolicited invites)."""
+        with self._lock:
+            session = self._peer_sessions.get(peer_id)
+        return session["lock"] if session else nullcontext()
+
+    def send_sync_invite(
+        self, peer_id: str, pair_id: str, folder_id: str = ""
+    ) -> bool:
+        """Send an unsolicited sync invite to a capable connected peer.
+
+        Only peers that advertised ``sync_v1`` receive it, so older clients
+        never see an unexpected frame.  Invites are rate limited per pair.
+        """
+        with self._lock:
+            session = self._peer_sessions.get(peer_id)
+        if session is None or CAPABILITY_SYNC_V1 not in session["capabilities"]:
+            return False
+        key = (peer_id, pair_id)
+        now = time.monotonic()
+        with self._lock:
+            if now - self._last_invites.get(key, 0.0) < SYNC_INVITE_INTERVAL:
+                return False
+            self._last_invites[key] = now
+        invite = make_message(
+            MSG_SYNC_INVITE,
+            self.manager.device_id,
+            pair_id,
+            {"pair_id": pair_id, "folder_id": folder_id, "reason": "folder_changed"},
+        )
+        with session["lock"]:
+            try:
+                self._send(session["connection"], invite, session["cipher"])
+            except OSError:
+                return False
+        logger = getattr(self.manager, "logger", None)
+        if logger is not None:
+            logger.info("Sent sync invite for %s to %s", pair_id, peer_id)
+        return True
 
     def _handle_connection(self, connection: socket.socket, address: tuple[str, int]) -> None:
         connection.settimeout(HANDSHAKE_TIMEOUT)
@@ -272,15 +321,22 @@ class NetworkServer:
             )
             self.manager.on_peer_connected(peer_info)
             connection.settimeout(None)
+            with self._lock:
+                self._peer_sessions[peer_id] = {
+                    "connection": connection,
+                    "cipher": cipher,
+                    "lock": threading.Lock(),
+                    "capabilities": set(peer_info.capabilities),
+                }
 
             while not self._stop.is_set():
                 message = self._receive(connection, cipher)
                 response = self._dispatch(message, peer_id)
-                if isinstance(response, list):
-                    for item in response:
-                        self._send(connection, item, cipher)
-                elif response is not None:
-                    self._send(connection, response, cipher)
+                if response is not None:
+                    responses = response if isinstance(response, list) else [response]
+                    with self._send_lock(peer_id):
+                        for item in responses:
+                            self._send(connection, item, cipher)
                 if message.type == "goodbye":
                     break
         except (ServerError, SecurityError, ValueError, KeyError, OSError) as exc:
@@ -294,6 +350,8 @@ class NetworkServer:
         finally:
             with self._lock:
                 self._connections.discard(connection)
+                if peer_id:
+                    self._peer_sessions.pop(peer_id, None)
             try:
                 connection.close()
             except OSError:

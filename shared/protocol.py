@@ -50,6 +50,7 @@ class MessageType(str, Enum):
     SYNC_MANIFEST = "sync_manifest"
     SYNC_MANIFEST_ACK = "sync_manifest_ack"
     SYNC_PLAN = "sync_plan"
+    SYNC_INVITE = "sync_invite"
     SYNC_APPLY = "sync_apply"
     SYNC_ITEM_ACK = "sync_item_ack"
     SYNC_RESULT = "sync_result"
