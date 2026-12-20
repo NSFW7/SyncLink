@@ -26,10 +26,9 @@ storage), and Stage 6 synchronization (pure planner decisions, manifest/plan
 validation and paging, TCP manifest → plan → apply → ack sessions, stale
 items, blocked mass deletion, upload destination race, sync invites).
 
-Stage 6 baseline on macOS: **145 tests, 143 passed**. The two failures are the
-UDP discovery tests: two discovery sockets cannot share one port on macOS, so
-the second simulated device never binds. They are environment-dependent, not
-transfer regressions.
+Stage 6 baseline on macOS: **145 tests, 145 passed**. This includes the two
+UDP discovery tests, which now share the discovery port through
+`SO_REUSEPORT`.
 
 ## Android JVM tests
 

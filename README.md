@@ -193,9 +193,8 @@ discovery (desktop-to-desktop only) is often blocked on hotspots. See
 ./gradlew :app:lintDebug   # optional; requires network on first run
 ```
 
-Current baseline: the Python suite has **145 tests** (143 passed on macOS;
-the two UDP-discovery tests cannot run there because two discovery sockets
-cannot share a port on the same host). The Stage 5 Android baseline was
+Current baseline: the Python suite has **145 tests, all passing on macOS**.
+The Stage 5 Android baseline was
 **45 JVM tests passed** with a working debug build and lint; Stage 6 adds
 Kotlin sync tests that are included but still need to be run on a machine with
 the Android toolchain. Stage 5 was additionally verified manually on a Samsung

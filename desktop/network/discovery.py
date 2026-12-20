@@ -51,6 +51,16 @@ class DiscoveryService:
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            # macOS refuses a second UDP bind to the same port with
+            # SO_REUSEADDR alone. SO_REUSEPORT, set on every listener before
+            # bind, lets several discovery services share the port, and
+            # broadcast datagrams are still delivered to all of them. It is
+            # unavailable on Windows, where this is a no-op.
+            if hasattr(socket, "SO_REUSEPORT"):
+                try:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+                except OSError:
+                    pass
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             sock.bind(("", self.port))
             sock.settimeout(0.5)
@@ -87,12 +97,13 @@ class DiscoveryService:
             {"kind": "synclink-advertise", "device": self.manager.device_info.to_dict()},
             separators=(",", ":"),
         ).encode("utf-8")
-        while not self._stop.wait(self.interval):
+        while not self._stop.is_set():
             try:
                 if self._socket is not None:
                     self._socket.sendto(payload, ("255.255.255.255", self.port))
             except OSError:
                 pass
+            self._stop.wait(self.interval)
 
     def _listen(self) -> None:
         while not self._stop.is_set():

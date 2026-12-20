@@ -40,11 +40,16 @@ once publication is explicitly approved (see
   folder changes.
 - Protocol documentation (§9.8) plus Python and Kotlin tests for the new flow.
 
+### Fixed
+
+- UDP discovery could not run twice on one macOS host: `SO_REUSEADDR` alone
+  does not allow sharing the port. `SO_REUSEPORT` is now set where available,
+  and the first advertisement is sent immediately.
+
 ### Verified
 
-- Python suite: 145 tests, 143 passed on macOS (the two UDP discovery tests
-  are environment-dependent). The Stage 6 Android build and its JVM tests are
-  pending a machine with the Android toolchain.
+- Python suite: 145 tests, all passing on macOS. The Stage 6 Android build and
+  its JVM tests are pending a machine with the Android toolchain.
 
 ## [0.5.0] — Stage 5: File Transfer Engine
 
