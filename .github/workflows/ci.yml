@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, master, stage5-transfer]
+    branches: [main, master, stage5-transfer, stage6-auto-sync]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
