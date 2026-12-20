@@ -19,7 +19,7 @@ connection. No cloud storage, no account, and no internet connection required.
 | 3 | Cross-platform pairing compatibility | Complete |
 | 4 | Android folder access (SAF) | Complete |
 | 5 | Bidirectional file transfer engine | Complete |
-| 6+ | Folder pairing / manual two-way sync on Android | Planned — not implemented |
+| 6 | Two-way folder synchronization (preview → apply) | Implemented on desktop and Android — Android build pending verification |
 
 This repository is being prepared for its first public release. See
 [docs/GITHUB_PUBLICATION_CHECKLIST.md](docs/GITHUB_PUBLICATION_CHECKLIST.md)
@@ -57,6 +57,16 @@ Verified in the current codebase:
 - **SHA-256 integrity verification** — end-to-end on both platforms.
 - **Duplicate-file handling** — existing destination files require explicit
   overwrite confirmation on both upload and download.
+- **Two-way folder synchronization** — bind an Android SAF folder to a desktop
+  folder pair, scan both sides, review a preview (send / receive / deletions /
+  conflicts), then apply. Nested folder structure is preserved in both
+  directions.
+- **Safe conflict and deletion handling** — ancestor-hash comparison (never
+  timestamps), explicit decisions for every conflict or deletion, quarantine
+  instead of unlinking on the desktop, and a mass-deletion block.
+- **Change detection without re-reading everything** — the phone reuses hashes
+  for files whose size and modification time are unchanged; the desktop folder
+  watcher can send a rate-limited `sync_invite` hint to capable phones.
 
 Screenshots from the real Android app are in [docs/screenshots/](docs/screenshots/):
 
@@ -183,21 +193,24 @@ discovery (desktop-to-desktop only) is often blocked on hotspots. See
 ./gradlew :app:lintDebug   # optional; requires network on first run
 ```
 
-Current verified baseline: **88 Python tests passed (2 skipped)** and
-**45 Android JVM tests passed**, plus the debug APK builds and passes lint.
-Stage 5 was additionally verified manually on a Samsung Galaxy S7
-(Android 8.0) against the desktop over a phone hotspot, including uploads,
-downloads, cancellation, and disconnect/resume with SHA-256 comparison. See
-[docs/testing.md](docs/testing.md).
+Current baseline: the Python suite has **145 tests** (143 passed on macOS;
+the two UDP-discovery tests cannot run there because two discovery sockets
+cannot share a port on the same host). The Stage 5 Android baseline was
+**45 JVM tests passed** with a working debug build and lint; Stage 6 adds
+Kotlin sync tests that are included but still need to be run on a machine with
+the Android toolchain. Stage 5 was additionally verified manually on a Samsung
+Galaxy S7 (Android 8.0) against the desktop over a phone hotspot, including
+uploads, downloads, cancellation, and disconnect/resume with SHA-256
+comparison. See [docs/testing.md](docs/testing.md).
 
 ## Limitations
 
-- **No automatic synchronization on Android.** Transfers are manual, one file
-  at a time (queued sequentially). The desktop application separately contains
-  a local two-folder sync engine for desktop-to-desktop use; Android does not
-  yet participate in folder pairing/sync (planned Stage 6).
-- **Downloads flatten paths:** a desktop file is saved by basename into the
-  chosen Android folder; subfolder structure is not recreated.
+- **No unattended synchronization.** Phone sync is preview-then-apply: a
+  `sync_invite` only hints that a folder changed, and nothing is applied
+  without the user confirming the plan. There is no background service yet.
+- **Manual transfers flatten paths:** one-off downloads are saved by basename
+  into the chosen Android folder. Synchronization preserves the folder
+  structure.
 - **Folder permissions:** folders added before Stage 5 hold read-only grants;
   remove and re-add them to grant write access for downloads. Android writes
   never bypass SAF.
@@ -216,10 +229,10 @@ More detail in [docs/architecture.md](docs/architecture.md) and
 
 ## Roadmap
 
-- **Stage 6:** Android folder pairing and manual two-way synchronization
-  (change preview, then apply), reusing the desktop sync engine semantics.
-- Later: file-change detection on Android, synchronization preview,
-  conflict-resolution UI on Android, optional automatic folder monitoring.
+- **Stage 6:** two-way folder synchronization with preview, conflict and
+  deletion resolution, on desktop and Android.
+- Later: automatic background monitoring and auto-apply for non-destructive
+  changes, plus a verified Stage 6 Android build on a physical device.
 
 ## Contributing
 

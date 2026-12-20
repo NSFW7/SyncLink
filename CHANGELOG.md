@@ -19,6 +19,33 @@ once publication is explicitly approved (see
   contributors). Final publication approval is still pending; nothing has
   been publicly released.
 
+## [0.6.0] — Stage 6: Folder Synchronization
+
+### Added
+
+- Two-way folder synchronization between a desktop folder pair and an Android
+  SAF folder: paged manifest, preview plan, explicit apply and per-item
+  acknowledgements.
+- Pure decision table (`desktop/sync_decisions.py`) shared by the local engine
+  and the Android planner; decisions use ancestor hashes, never timestamps.
+- Conflict and deletion resolution: keep phone / keep desktop / keep both,
+  confirm or restore deletions, desktop quarantine instead of unlinking, and a
+  mass-deletion block.
+- Per-peer Android baselines (`android_sync_state`) and persisted sync plans
+  with expiry, supersede and stale-item protection; uploads revalidate their
+  destination at `file_put` time.
+- Android sync client: SAF scanner with hash reuse, SQLite index and binding,
+  preview/resolution/apply UI on top of the verified Stage 5 transfers.
+- `sync_v1` capability and a rate-limited `sync_invite` when a bound desktop
+  folder changes.
+- Protocol documentation (§9.8) plus Python and Kotlin tests for the new flow.
+
+### Verified
+
+- Python suite: 145 tests, 143 passed on macOS (the two UDP discovery tests
+  are environment-dependent). The Stage 6 Android build and its JVM tests are
+  pending a machine with the Android toolchain.
+
 ## [0.5.0] — Stage 5: File Transfer Engine
 
 ### Added

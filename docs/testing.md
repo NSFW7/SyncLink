@@ -20,13 +20,16 @@ Coverage includes: local sync engine, detection/conflicts/deletions,
 hardening (traversal, symlinks, mass deletion), real TCP/UDP networking
 between independent instances (including a separate OS process), pairing
 rejection/replay, Android-wire compatibility (canonical base64url, HKDF
-interop), and Stage 5 manual transfers (upload/download, empty files,
+interop), Stage 5 manual transfers (upload/download, empty files,
 out-of-order/duplicate chunks, hash mismatch, cancel, resume, insufficient
-storage).
+storage), and Stage 6 synchronization (pure planner decisions, manifest/plan
+validation and paging, TCP manifest → plan → apply → ack sessions, stale
+items, blocked mass deletion, upload destination race, sync invites).
 
-Baseline at publication-prep time: **88 passed, 2 skipped** (the two skips are
-environment-dependent non-loopback-interface checks in
-`tests/test_hardening.py`).
+Stage 6 baseline on macOS: **145 tests, 143 passed**. The two failures are the
+UDP discovery tests: two discovery sockets cannot share one port on macOS, so
+the second simulated device never binds. They are environment-dependent, not
+transfer regressions.
 
 ## Android JVM tests
 
@@ -38,9 +41,15 @@ From `android/` (JDK 17, Android SDK 34):
 ./gradlew :app:lintDebug   # needs network on first run to fetch lint deps
 ```
 
-Baseline: **45 passed, 0 failed** — Stage 1 crypto interop vectors (10),
-Stage 4 folder registry/navigation/models (22), Stage 5 transfer
-models/sanitizers/SHA-256/persistence (13). `lintDebug` passes.
+Stage 5 baseline: **45 passed, 0 failed** — Stage 1 crypto interop vectors
+(10), Stage 4 folder registry/navigation/models (22), Stage 5 transfer
+models/sanitizers/SHA-256/persistence (13). `lintDebug` passed.
+
+Stage 6 adds JVM tests for the sync models, path rules, index diffing, SAF
+scanner (with fake sources) and apply engine (with a fake transport/runner).
+They are included in `android/app/src/test/.../sync/` but the Stage 6 Android
+build has not been run yet in this environment, so their count is not part of a
+verified baseline.
 
 ## Physical-device testing (Stage 5 baseline)
 

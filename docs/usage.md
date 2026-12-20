@@ -82,7 +82,36 @@ to also grant write access needed for downloads.
 - **Clear completed** removes finished entries from history (and deletes any
   leftover download temp files for cancelled rows).
 
-## 7. Disconnecting
+## 7. Synchronize a folder pair
+
+Stage 6 keeps one registered Android folder and one desktop folder pair in
+two-way sync.
+
+1. Connect to the desktop (sections 1–2). Both devices must be on the same
+   network.
+2. Tap **Sync Now**, choose the desktop folder pair, then the phone folder.
+   The phone scans the SAF tree (unchanged files reuse their stored hash) and
+   sends the manifest to the desktop.
+3. The **Sync preview** shows what would happen: files to send, files to
+   receive, deletions, conflicts and skipped entries. Nothing has changed yet.
+4. Tap **Apply** to approve the plain transfers and baseline updates, or
+   **Resolve…** first:
+   - conflict: *keep phone*, *keep desktop*, *keep both* or *skip*;
+   - deletion: *confirm delete*, *restore* or *skip*.
+5. Transfers run one at a time through the existing verified upload/download
+   paths and appear in the Transfers card. Each finished item is acknowledged
+   to the desktop, which only then records the new common version.
+
+Deletions are never silent: a deleted file is quarantined on the desktop
+(`.synclink/quarantine`), 20 or more proposed deletions block the plan, and a
+file that changed after the preview is marked stale instead of overwritten.
+Desktop subfolders are recreated on the phone during sync.
+
+If the desktop folder changes while you are connected, it may send a hint to
+the phone; run **Sync Now** to see the new preview. There is no background
+auto-apply yet.
+
+## 8. Disconnecting
 
 Tap **Disconnect**. Disconnecting mid-transfer interrupts it safely (see
 above); reconnect and retry to resume.

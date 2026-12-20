@@ -6,12 +6,17 @@ SyncLink has three parts that share one wire protocol (v1, see
 ```mermaid
 flowchart LR
     subgraph Android["Android app (Kotlin, com.synclink.android)"]
-        UI["MainActivity<br/>connection, folders, transfers UI"]
+        UI["MainActivity<br/>connection, folders, transfers, sync UI"]
         VM["MainViewModel"]
+        SYNC["AndroidSyncEngine<br/>manifest, preview, apply"]
+        IDX["SyncIndexStore<br/>SQLite hash index"]
         SVC["TransferService<br/>queue, progress, cancel/retry"]
         SAF["SAF folders<br/>DocumentFile browsing + writes"]
         PC["PeerClient<br/>framing, X25519/HKDF/AES-GCM"]
-        UI --- VM --- SVC
+        UI --- VM
+        VM --- SYNC --- IDX
+        VM --- SVC
+        SYNC --- SVC
         SVC --- SAF
         SVC --- PC
         VM --- PC
@@ -55,10 +60,12 @@ flowchart LR
   progress in the `remote_transfers` table, verify SHA-256, and atomically
   replace the destination. Interrupted uploads resume from the acknowledged
   offset with the same transfer ID.
-- **Sync engine** (`desktop/sync_engine.py`) is the pre-existing desktop-to-
-  desktop two-folder sync engine (ancestor hashing, conflicts, tombstones).
-  Android does not yet participate in it; Stage 6 plans Android folder
-  pairing/manual sync on top of the same semantics.
+- **Sync engine** (`desktop/sync_engine.py`) is the two-folder sync engine
+  (ancestor hashing, conflicts, tombstones). Stage 6 adds an Android sync
+  session (`plan_android_sync`): the pure decision table in
+  `desktop/sync_decisions.py` is shared with the local engine, while per-peer
+  baselines live in the separate `android_sync_state` table so a pair can be
+  used locally and with a phone without mixing state.
 
 ## Pairing and session establishment
 
@@ -107,11 +114,45 @@ downloads stop reading and close the session (the partial SAF temp file is kept
 for resume). A lost connection likewise preserves partials on both sides for
 retry/resume. See [usage.md](usage.md) for the user-facing behavior.
 
+## Stage 6 folder synchronization
+
+The phone is the initiator and the desktop is the authority for plan decisions:
+
+1. The phone scans its bound SAF folder. A local SQLite index supplies the
+   previous SHA-256 for files whose size and modification time are unchanged,
+   so only changed files are re-read.
+2. The manifest is sent in pages (`sync_manifest`, max 500 entries per page,
+   50 000 per manifest).
+3. The desktop hashes its folder, loads both sides' baselines, and runs the
+   same decision table as the local engine. It returns a paged preview
+   (`sync_plan`) with actions: upload, download, delete each way, conflict,
+   baseline or skip. Case collisions, file/folder collisions and files over
+   2 GiB are skipped; 20+ deletions mark the plan blocked.
+4. The user reviews on the phone. Deletions and conflicts require one explicit
+   decision per item; plain transfers default to apply.
+5. On `sync_apply` the desktop revalidates every approved path, executes its
+   own actions (baseline updates, quarantine, variant copies) and returns the
+   items the phone must execute.
+6. The phone runs them one at a time through the verified Stage 5 transfer
+   paths, then sends `sync_item_ack`. The desktop records the new ancestor and
+   version only after a matching hash and a matching desktop copy.
+
+Safety: plans expire after ten minutes, a newer manifest supersedes an older
+plan, a changed desktop file marks the item stale, and an upload is rejected at
+`file_put` time if its destination changed after the preview. The desktop never
+unlinks on deletion; it moves files to `.synclink/quarantine`.
+
+Clients advertise `sync_v1` in `DeviceInfo.capabilities`. Only capable,
+connected peers receive the unsolicited `sync_invite` hint when a bound desktop
+folder changes (rate-limited, no action applied).
+
 ## Data and storage
 
 - Desktop: SQLite database (`data/synclink.db` by default) holds pairs,
-  devices, file states, conflicts, tombstones, and transfer journals. The
-  Ed25519 identity key sits beside it as `identity.key` (owner-only perms).
+  devices, file states, conflicts, tombstones, transfer journals, sync plans
+  and per-peer Android baselines. The Ed25519 identity key sits beside it as
+  `identity.key` (owner-only perms).
 - Android: SharedPreferences hold UI/identity state, registered folders, and
-  transfer history. No file contents are stored by the app itself beyond the
-  user's chosen SAF folders.
+  transfer history; a separate SQLite database (`synclink_sync.db`) holds the
+  scan index and the folder-to-pair binding. No file contents are stored by
+  the app itself beyond the user's chosen SAF folders.

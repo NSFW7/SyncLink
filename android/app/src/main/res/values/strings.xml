@@ -86,7 +86,7 @@
     <string name="activity_title">Recent activity</string>
     <string name="no_activity">No activity yet.</string>
     <string name="not_available_yet">Not available yet</string>
-    <string name="transfer_not_implemented">Automatic sync is not implemented yet. Manual transfers and folder browsing are available now.</string>
+    <string name="dashboard_hint">Sync Now compares a phone folder with a desktop folder pair and shows a preview before anything is applied.</string>
     <string name="folder_selection_canceled">Folder selection canceled.</string>
     <string name="address_required">Enter a desktop server address.</string>
     <string name="invalid_port">Enter a valid port number.</string>

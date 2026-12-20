@@ -9,8 +9,9 @@ used by milestone 2 (TCP service, UDP discovery, pairing and chunked
 transfers). The original two-local-folder simulation is still supported and
 uses the same data structures. The Android client (Stages 2–5) implements
 pairing, SAF folder access, and manual bidirectional file transfers over this
-format. Android folder *synchronization* (Stage 6) is in progress: the desktop
-preview planner exists, the Android client side is not implemented yet.
+format. Android folder *synchronization* (Stage 6) is implemented on the
+desktop and in the Android client; the Stage 6 Android build is pending
+verification.
 
 ## 1. Terminology
 
@@ -356,7 +357,7 @@ transmitted; only its MAC over a fresh challenge is sent.
 
 ### 9.7 Android implementation status
 
-Implemented on Android (Stages 2–5):
+Implemented on Android (Stages 2–6):
 
 - [x] Kotlin data classes and JSON field names matching this contract, with
       `protocol_version == 1` enforced on decode.
@@ -365,13 +366,18 @@ Implemented on Android (Stages 2–5):
 - [x] Chunked verified transfers with resume and cancellation (section 9.5),
       driven from SAF folders and the native file picker (Stage 5).
 - [x] Tested against the desktop service on a real phone hotspot (Galaxy S7,
-      Android 8.0) with manual IP entry.
+      Android 8.0) with manual IP entry (Stages 2–5).
+- [x] Stage 6 sync client: SAF manifest scan with hash reuse, local SQLite
+      index and folder binding, paged plan preview, conflict/deletion
+      resolution dialogs, apply loop and per-item acknowledgements.
 
-Not yet implemented on Android (planned Stage 6):
+Not yet implemented on Android:
 
-- [ ] Local SQLite mirror of pair metadata/file states/tombstones/conflicts.
-- [ ] User-facing desktop-engine conflict/deletion resolution on the phone.
 - [ ] UDP discovery on Android (desktop-to-desktop only today).
+- [ ] Background automatic sync or auto-apply; `sync_invite` is processed on
+      the next read while the app is in the foreground.
+- [ ] Stage 6 build and JVM tests run on a machine with the Android toolchain,
+      plus physical-device verification of the sync flow.
 
 ### 9.8 Folder synchronization preview (Stage 6)
 
