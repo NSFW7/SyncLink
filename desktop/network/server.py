@@ -39,6 +39,10 @@ from shared.constants import (
     MSG_PING,
     MSG_PONG,
     MSG_QUARANTINE,
+    MSG_SYNC_APPLY,
+    MSG_SYNC_CANCEL,
+    MSG_SYNC_ITEM_ACK,
+    MSG_SYNC_MANIFEST,
     NETWORK_CHUNK_SIZE,
 )
 from shared.network_protocol import (
@@ -59,6 +63,7 @@ from ..file_safety import (
 )
 from ..hashing import is_valid_hash, sha256_file
 from .crypto import Identity, SecurityError, SessionCipher, b64, unb64, verify_pairing_mac
+from .sync_session import SyncSessionHandler
 
 
 class ServerError(Exception):
@@ -84,6 +89,7 @@ class NetworkServer:
         self._auth_failures: dict[str, tuple[int, float]] = {}
         self._connections: set[socket.socket] = set()
         self._lock = threading.RLock()
+        self.sync_sessions = SyncSessionHandler(manager)
 
     def start(self) -> None:
         """Bind and start accepting connections."""
@@ -292,6 +298,7 @@ class NetworkServer:
                 connection.close()
             except OSError:
                 pass
+            self.sync_sessions.drop_peer(peer_id)
             self.manager.on_peer_disconnected(peer_id)
 
     def _too_many_failures(self, address: str) -> bool:
@@ -353,6 +360,13 @@ class NetworkServer:
                 {"detail": "unknown folder pair"},
             )
         try:
+            if message.type in (
+                MSG_SYNC_MANIFEST,
+                MSG_SYNC_APPLY,
+                MSG_SYNC_ITEM_ACK,
+                MSG_SYNC_CANCEL,
+            ):
+                return self.sync_sessions.handle(message, pair_id, peer_id)
             laptop_root, other_root = self.manager.db.roots_for_pair(pair_id)
             root = other_root
             if message.type == MSG_INVENTORY_REQUEST:
@@ -365,7 +379,7 @@ class NetworkServer:
             if message.type == MSG_FILE_REQUEST:
                 return self._send_file_chunks(message, root, peer_id)
             if message.type == MSG_FILE_PUT:
-                return self._receive_file_put_prepare(message, root)
+                return self._receive_file_put_prepare(message, root, pair_id, peer_id)
             if message.type == MSG_FILE_COPY:
                 return self._copy_within_root(message, root)
             if message.type == MSG_FILE_CHUNK:
@@ -506,7 +520,9 @@ class NetworkServer:
             {"status": "ok", "hash": digest, "action": "copy", "rel_path": target_rel},
         )
 
-    def _receive_file_put_prepare(self, message: Message, root: str) -> Message:
+    def _receive_file_put_prepare(
+        self, message: Message, root: str, pair_id: str, peer_id: str
+    ) -> Message:
         rel_path = str(message.payload.get("rel_path") or "")
         expected_hash = str(message.payload.get("expected_hash") or "")
         transfer_id = str(message.payload.get("transfer_id") or "")
@@ -522,6 +538,9 @@ class NetworkServer:
             raise ServerError("file size is outside the supported range")
         validated_rel_path = safe_join(root, rel_path).relative_to(Path(root).resolve()).as_posix()
         destination = safe_join(root, rel_path)
+        self.sync_sessions.check_upload_destination(
+            pair_id, peer_id, root, validated_rel_path
+        )
 
         def ready(offset: int, status: str) -> Message:
             return make_message(

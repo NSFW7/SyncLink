@@ -36,6 +36,8 @@ from shared.constants import (
     MASS_DELETION_THRESHOLD,
     MAX_FOLDERS,
     POLICY_ASK,
+    SIDE_ANDROID,
+    SIDE_DESKTOP,
     STATUS_BLOCKED,
     STATUS_ERROR,
     STATUS_IDLE,
@@ -58,6 +60,18 @@ from .database import Database
 from .file_safety import inspect_file, scan_tree
 from .logging_setup import get_logger
 from .state import baseline_pair_path, state_from_info
+from .sync_decisions import (
+    DECISION_BOTH_MISSING,
+    DECISION_DELETION,
+    DECISION_IDENTICAL,
+    DECISION_NEW_FILE,
+    DECISION_NONE,
+    DECISION_PROPAGATE,
+    PathDecision,
+    ancestor_hash,
+    decide_path,
+)
+from .sync_planner import SyncPlan, build_sync_plan
 from .transfer import TransferService
 
 
@@ -192,6 +206,102 @@ class SyncEngine:
                 }
             )
             return counts
+
+    # -------------------------------------------------------- android sync plans
+    def plan_android_sync(
+        self,
+        pair_id: str,
+        peer_id: str,
+        manifest_id: str,
+        folder_id: str,
+        folder_name: str,
+        android_files: dict[str, FileInfo],
+    ) -> SyncPlan:
+        """Compare an Android manifest with this pair's shared folder.
+
+        The resulting preview is persisted (superseding older offers for the
+        same peer) and returned to the caller for paging to the phone.
+        """
+        with self._lock:
+            pair = self.db.get_pair(pair_id)
+            if pair.paused:
+                raise SyncEngineError("folder pair is paused")
+            _, desktop_root = self.db.roots_for_pair(pair_id)
+            desktop_files = scan_tree(desktop_root, self.logger)
+            states = self.db.get_android_states(pair_id, peer_id)
+            plan = build_sync_plan(
+                pair_id=pair_id,
+                peer_id=peer_id,
+                manifest_id=manifest_id,
+                folder_id=folder_id,
+                folder_name=folder_name,
+                pair_name=pair.name,
+                desktop_root=desktop_root,
+                android_files=android_files,
+                desktop_files=desktop_files,
+                states=states,
+            )
+            self.db.expire_sync_plans(plan.created_at)
+            self.db.supersede_open_sync_plans(pair_id, peer_id)
+            self.db.add_sync_plan(
+                plan.id,
+                pair_id,
+                peer_id,
+                manifest_id,
+                folder_id,
+                folder_name,
+                plan.created_at,
+                plan.expires_at,
+                plan.summary.to_dict(),
+                [item.to_dict() for item in plan.items],
+            )
+            self.logger.info(
+                "Android sync plan %s for %s: %d uploads, %d downloads, "
+                "%d conflicts, %d deletions",
+                plan.id,
+                pair.name,
+                plan.summary.upload,
+                plan.summary.download,
+                plan.summary.conflict,
+                plan.summary.deletions,
+            )
+            return plan
+
+    def update_android_baseline(
+        self,
+        pair_id: str,
+        peer_id: str,
+        rel_path: str,
+        *,
+        desktop: FileInfo | None,
+        android: FileInfo | None,
+        version: int,
+        deleted_at: str | None = None,
+    ) -> None:
+        """Record the agreed ancestor (or a confirmed deletion) for one path."""
+        with self._lock:
+            states = self.db.get_android_states(pair_id, peer_id)
+            for side, info in ((SIDE_DESKTOP, desktop), (SIDE_ANDROID, android)):
+                previous = states.get((rel_path, side))
+                if info is not None:
+                    resolved_version = max(int(version), previous.version if previous else 1)
+                    state = state_from_info(
+                        pair_id, rel_path, side, info, resolved_version
+                    )
+                elif deleted_at is not None and previous is not None:
+                    state = state_from_info(
+                        pair_id,
+                        rel_path,
+                        side,
+                        FileInfo(rel_path, previous.size, previous.mtime_ns, previous.sha256),
+                        previous.version,
+                        previous.ancestor_hash,
+                        previous.ancestor_version,
+                        deleted_at=deleted_at,
+                    )
+                else:
+                    continue
+                self.db.upsert_android_state(state, peer_id)
 
     # ------------------------------------------------------------------ syncing
     def sync(self, pair_ids: str | Iterable[str] | None = None) -> list[SyncReport]:
@@ -351,80 +461,108 @@ class SyncEngine:
             "deleted": 0,
             "conflicts": 0,
         }
-        ls = states.get((rel_path, DEVICE_LAPTOP))
-        os_ = states.get((rel_path, DEVICE_OTHER))
-        tomb_l = tombstones.get((rel_path, DEVICE_LAPTOP))
-        tomb_o = tombstones.get((rel_path, DEVICE_OTHER))
+        decision = decide_path(
+            rel_path,
+            laptop,
+            other,
+            states.get((rel_path, DEVICE_LAPTOP)),
+            states.get((rel_path, DEVICE_OTHER)),
+            tombstones.get((rel_path, DEVICE_LAPTOP)),
+            tombstones.get((rel_path, DEVICE_OTHER)),
+        )
+        return self._apply_decision(
+            pair_id, decision, laptop_root, other_root, policy, result
+        )
 
-        if laptop is None and other is None:
-            if tomb_l is None and tomb_o is None:
-                self._handle_both_missing(pair_id, rel_path, ls, os_, result)
+    def _apply_decision(
+        self,
+        pair_id: str,
+        decision: PathDecision,
+        laptop_root: str,
+        other_root: str,
+        policy: str,
+        result: dict[str, int],
+    ) -> dict[str, int]:
+        """Execute one pure decision with the engine's existing side effects."""
+        if decision.kind == DECISION_NONE:
             return result
-
-        if laptop is None:
-            if tomb_l is not None or (ls is not None and ls.deleted_at):
-                return result
-            if ls is not None and ls.deleted_at is None:
-                self._record_deletion(
-                    pair_id, rel_path, DEVICE_LAPTOP, ls, other, result
-                )
-                return result
-            self._new_file(pair_id, rel_path, other, other_root, DEVICE_OTHER, result,
-                           destination_root=laptop_root)
-            return result
-
-        if other is None:
-            if tomb_o is not None or (os_ is not None and os_.deleted_at):
-                return result
-            if os_ is not None and os_.deleted_at is None:
-                self._record_deletion(
-                    pair_id, rel_path, DEVICE_OTHER, os_, laptop, result
-                )
-                return result
-            self._new_file(pair_id, rel_path, laptop, laptop_root, DEVICE_LAPTOP, result,
-                           destination_root=other_root)
-            return result
-
-        if tomb_l is not None or tomb_o is not None:
-            conflict = self.conflicts.create_modify_conflict(
+        if decision.kind == DECISION_BOTH_MISSING:
+            self._handle_both_missing(
                 pair_id,
-                rel_path,
-                laptop,
-                other,
-                ls.version if ls else 0,
-                os_.version if os_ else 0,
-                None,
-            )
-            result["conflicts"] += 1
-            self._apply_policy(conflict, policy)
-            return result
-
-        ancestor = self._ancestor(ls, os_)
-        if laptop.sha256 == other.sha256:
-            self._handle_identical(pair_id, rel_path, laptop, other, ls, os_, result)
-            return result
-        laptop_changed = ancestor is None or laptop.sha256 != ancestor
-        other_changed = ancestor is None or other.sha256 != ancestor
-        if laptop_changed and not other_changed:
-            self._propagate(
-                pair_id, rel_path, laptop, other, laptop_root, other_root,
-                DEVICE_LAPTOP, DEVICE_OTHER, ls, os_, result,
+                decision.rel_path,
+                decision.laptop_state,
+                decision.other_state,
+                result,
             )
             return result
-        if other_changed and not laptop_changed:
+        if decision.kind == DECISION_DELETION:
+            state = (
+                decision.laptop_state
+                if decision.missing_side == DEVICE_LAPTOP
+                else decision.other_state
+            )
+            self._record_deletion(
+                pair_id,
+                decision.rel_path,
+                decision.missing_side,
+                state,
+                decision.survivor,
+                result,
+            )
+            return result
+        if decision.kind == DECISION_NEW_FILE:
+            source_root = (
+                laptop_root if decision.source_side == DEVICE_LAPTOP else other_root
+            )
+            destination_root = (
+                other_root if decision.source_side == DEVICE_LAPTOP else laptop_root
+            )
+            self._new_file(
+                pair_id,
+                decision.rel_path,
+                decision.source,
+                source_root,
+                decision.source_side,
+                result,
+                destination_root=destination_root,
+            )
+            return result
+        if decision.kind == DECISION_PROPAGATE:
+            source_side = decision.source_side
+            source_is_laptop = source_side == DEVICE_LAPTOP
             self._propagate(
-                pair_id, rel_path, other, laptop, other_root, laptop_root,
-                DEVICE_OTHER, DEVICE_LAPTOP, os_, ls, result,
+                pair_id,
+                decision.rel_path,
+                decision.source,
+                decision.other if source_is_laptop else decision.laptop,
+                laptop_root if source_is_laptop else other_root,
+                other_root if source_is_laptop else laptop_root,
+                source_side,
+                DEVICE_OTHER if source_is_laptop else DEVICE_LAPTOP,
+                decision.laptop_state if source_is_laptop else decision.other_state,
+                decision.other_state if source_is_laptop else decision.laptop_state,
+                result,
+            )
+            return result
+        if decision.kind == DECISION_IDENTICAL:
+            self._handle_identical(
+                pair_id,
+                decision.rel_path,
+                decision.laptop,
+                decision.other,
+                decision.laptop_state,
+                decision.other_state,
+                result,
             )
             return result
         conflict = self.conflicts.create_modify_conflict(
             pair_id,
-            rel_path,
-            laptop,
-            other,
-            ls.version if ls else 0,
-            os_.version if os_ else 0,
-            ancestor,
+            decision.rel_path,
+            decision.laptop,
+            decision.other,
+            decision.laptop_state.version if decision.laptop_state else 0,
+            decision.other_state.version if decision.other_state else 0,
+            decision.ancestor,
         )
         result["conflicts"] += 1
         self._apply_policy(conflict, policy)
@@ -432,11 +570,7 @@ class SyncEngine:
 
     @staticmethod
     def _ancestor(ls: FileVersion | None, os_: FileVersion | None) -> str | None:
-        if ls is None or os_ is None:
-            return None
-        if ls.ancestor_hash and ls.ancestor_hash == os_.ancestor_hash:
-            return ls.ancestor_hash
-        return None
+        return ancestor_hash(ls, os_)
 
     def _handle_both_missing(
         self,

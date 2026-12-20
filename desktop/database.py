@@ -23,6 +23,8 @@ from shared.constants import (
     MAX_FOLDERS,
     POLICY_ASK,
     STATUS_IDLE,
+    SYNC_PLAN_EXPIRED,
+    SYNC_PLAN_SUPERSEDED,
 )
 from shared.models import (
     ChangeRecord,
@@ -199,6 +201,37 @@ class Database:
                     finished_at   TEXT,
                     error         TEXT
                 );
+                CREATE TABLE IF NOT EXISTS android_sync_state (
+                    pair_id          TEXT NOT NULL,
+                    peer_id          TEXT NOT NULL,
+                    rel_path         TEXT NOT NULL,
+                    side             TEXT NOT NULL,
+                    sha256           TEXT NOT NULL,
+                    size             INTEGER NOT NULL,
+                    mtime_ns         INTEGER NOT NULL,
+                    version          INTEGER NOT NULL DEFAULT 1,
+                    ancestor_hash    TEXT,
+                    ancestor_version INTEGER NOT NULL DEFAULT 0,
+                    deleted_at       TEXT,
+                    PRIMARY KEY (pair_id, peer_id, rel_path, side),
+                    FOREIGN KEY (pair_id) REFERENCES pairs(id) ON DELETE CASCADE
+                );
+                CREATE TABLE IF NOT EXISTS sync_plans (
+                    id          TEXT PRIMARY KEY,
+                    pair_id     TEXT NOT NULL,
+                    peer_id     TEXT NOT NULL,
+                    manifest_id TEXT NOT NULL,
+                    folder_id   TEXT NOT NULL,
+                    folder_name TEXT NOT NULL DEFAULT '',
+                    created_at  TEXT NOT NULL,
+                    expires_at  TEXT NOT NULL,
+                    status      TEXT NOT NULL DEFAULT 'offered',
+                    summary     TEXT NOT NULL DEFAULT '{}',
+                    items       TEXT NOT NULL DEFAULT '[]',
+                    FOREIGN KEY (pair_id) REFERENCES pairs(id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_sync_plans_pair
+                    ON sync_plans(pair_id, peer_id, status);
                 """
             )
             columns = {
@@ -927,6 +960,182 @@ class Database:
             conn.execute(
                 "DELETE FROM remote_transfers WHERE id = ?", (transfer_id,)
             )
+
+    # ------------------------------------------------------ android sync state
+    def get_android_states(
+        self, pair_id: str, peer_id: str
+    ) -> dict[tuple[str, str], FileVersion]:
+        with self._session() as conn:
+            rows = conn.execute(
+                "SELECT * FROM android_sync_state WHERE pair_id = ? AND peer_id = ?",
+                (pair_id, peer_id),
+            ).fetchall()
+        return {
+            (row["rel_path"], row["side"]): FileVersion(
+                pair_id=row["pair_id"],
+                rel_path=row["rel_path"],
+                side=row["side"],
+                sha256=row["sha256"],
+                size=int(row["size"]),
+                mtime_ns=int(row["mtime_ns"]),
+                version=int(row["version"]),
+                ancestor_hash=row["ancestor_hash"],
+                ancestor_version=int(row["ancestor_version"] or 0),
+                deleted_at=row["deleted_at"],
+            )
+            for row in rows
+        }
+
+    def upsert_android_state(self, state: FileVersion, peer_id: str) -> None:
+        with self._session() as conn:
+            conn.execute(
+                """
+                INSERT INTO android_sync_state(pair_id, peer_id, rel_path, side, sha256,
+                                               size, mtime_ns, version, ancestor_hash,
+                                               ancestor_version, deleted_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(pair_id, peer_id, rel_path, side) DO UPDATE SET
+                    sha256 = excluded.sha256,
+                    size = excluded.size,
+                    mtime_ns = excluded.mtime_ns,
+                    version = excluded.version,
+                    ancestor_hash = excluded.ancestor_hash,
+                    ancestor_version = excluded.ancestor_version,
+                    deleted_at = excluded.deleted_at
+                """,
+                (
+                    state.pair_id,
+                    peer_id,
+                    state.rel_path,
+                    state.side,
+                    state.sha256,
+                    state.size,
+                    state.mtime_ns,
+                    state.version,
+                    state.ancestor_hash,
+                    state.ancestor_version,
+                    state.deleted_at,
+                ),
+            )
+
+    def delete_android_states_for_path(
+        self, pair_id: str, peer_id: str, rel_path: str
+    ) -> None:
+        with self._session() as conn:
+            conn.execute(
+                "DELETE FROM android_sync_state "
+                "WHERE pair_id = ? AND peer_id = ? AND rel_path = ?",
+                (pair_id, peer_id, rel_path),
+            )
+
+    # --------------------------------------------------------------- sync plans
+    def add_sync_plan(
+        self,
+        plan_id: str,
+        pair_id: str,
+        peer_id: str,
+        manifest_id: str,
+        folder_id: str,
+        folder_name: str,
+        created_at: str,
+        expires_at: str,
+        summary: dict[str, Any],
+        items: list[dict[str, Any]],
+    ) -> None:
+        with self._session() as conn:
+            conn.execute(
+                "INSERT INTO sync_plans(id, pair_id, peer_id, manifest_id, folder_id, "
+                "folder_name, created_at, expires_at, status, summary, items) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'offered', ?, ?)",
+                (
+                    plan_id,
+                    pair_id,
+                    peer_id,
+                    manifest_id,
+                    folder_id,
+                    folder_name,
+                    created_at,
+                    expires_at,
+                    json.dumps(summary, sort_keys=True),
+                    json.dumps(items, sort_keys=True),
+                ),
+            )
+
+    @staticmethod
+    def _plan_from_row(row: sqlite3.Row) -> dict[str, Any]:
+        plan = dict(row)
+        plan["summary"] = json.loads(row["summary"] or "{}")
+        plan["items"] = json.loads(row["items"] or "[]")
+        return plan
+
+    def get_sync_plan(self, plan_id: str) -> dict[str, Any] | None:
+        with self._session() as conn:
+            row = conn.execute(
+                "SELECT * FROM sync_plans WHERE id = ?", (plan_id,)
+            ).fetchone()
+        return self._plan_from_row(row) if row else None
+
+    def latest_sync_plan(self, pair_id: str, peer_id: str) -> dict[str, Any] | None:
+        with self._session() as conn:
+            row = conn.execute(
+                "SELECT * FROM sync_plans WHERE pair_id = ? AND peer_id = ? "
+                "ORDER BY created_at DESC, id DESC LIMIT 1",
+                (pair_id, peer_id),
+            ).fetchone()
+        return self._plan_from_row(row) if row else None
+
+    def update_sync_plan_status(self, plan_id: str, status: str) -> None:
+        with self._session() as conn:
+            conn.execute(
+                "UPDATE sync_plans SET status = ? WHERE id = ?", (status, plan_id)
+            )
+
+    def update_sync_plan(
+        self, plan_id: str, status: str, items: list[dict[str, Any]]
+    ) -> None:
+        with self._session() as conn:
+            conn.execute(
+                "UPDATE sync_plans SET status = ?, items = ? WHERE id = ?",
+                (status, json.dumps(items, sort_keys=True), plan_id),
+            )
+
+    def active_sync_plan(self, pair_id: str, peer_id: str) -> dict[str, Any] | None:
+        with self._session() as conn:
+            row = conn.execute(
+                "SELECT * FROM sync_plans WHERE pair_id = ? AND peer_id = ? "
+                "AND status = 'applying' ORDER BY created_at DESC, id DESC LIMIT 1",
+                (pair_id, peer_id),
+            ).fetchone()
+        return self._plan_from_row(row) if row else None
+
+    def supersede_applying_sync_plans(
+        self, pair_id: str, peer_id: str, keep_plan_id: str
+    ) -> int:
+        with self._session() as conn:
+            cursor = conn.execute(
+                "UPDATE sync_plans SET status = ? WHERE pair_id = ? AND peer_id = ? "
+                "AND status = 'applying' AND id != ?",
+                (SYNC_PLAN_SUPERSEDED, pair_id, peer_id, keep_plan_id),
+            )
+        return int(cursor.rowcount)
+
+    def supersede_open_sync_plans(self, pair_id: str, peer_id: str) -> int:
+        with self._session() as conn:
+            cursor = conn.execute(
+                "UPDATE sync_plans SET status = ? "
+                "WHERE pair_id = ? AND peer_id = ? AND status = 'offered'",
+                (SYNC_PLAN_SUPERSEDED, pair_id, peer_id),
+            )
+        return int(cursor.rowcount)
+
+    def expire_sync_plans(self, now_iso: str) -> int:
+        with self._session() as conn:
+            cursor = conn.execute(
+                "UPDATE sync_plans SET status = ? "
+                "WHERE status IN ('offered', 'applying') AND expires_at < ?",
+                (SYNC_PLAN_EXPIRED, now_iso),
+            )
+        return int(cursor.rowcount)
 
     # -------------------------------------------------------------------- stats
     def status_counts(self) -> dict[str, Any]:

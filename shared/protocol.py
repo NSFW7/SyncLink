@@ -47,6 +47,13 @@ class MessageType(str, Enum):
     PONG = "pong"
     GOODBYE = "goodbye"
     ERROR = "error"
+    SYNC_MANIFEST = "sync_manifest"
+    SYNC_MANIFEST_ACK = "sync_manifest_ack"
+    SYNC_PLAN = "sync_plan"
+    SYNC_APPLY = "sync_apply"
+    SYNC_ITEM_ACK = "sync_item_ack"
+    SYNC_RESULT = "sync_result"
+    SYNC_CANCEL = "sync_cancel"
 
 
 @dataclass

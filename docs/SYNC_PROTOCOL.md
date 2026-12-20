@@ -9,7 +9,8 @@ used by milestone 2 (TCP service, UDP discovery, pairing and chunked
 transfers). The original two-local-folder simulation is still supported and
 uses the same data structures. The Android client (Stages 2–5) implements
 pairing, SAF folder access, and manual bidirectional file transfers over this
-format; Android folder *synchronization* (Stage 6) is not yet implemented.
+format. Android folder *synchronization* (Stage 6) is in progress: the desktop
+preview planner exists, the Android client side is not implemented yet.
 
 ## 1. Terminology
 
@@ -367,3 +368,74 @@ Not yet implemented on Android (planned Stage 6):
 - [ ] Local SQLite mirror of pair metadata/file states/tombstones/conflicts.
 - [ ] User-facing desktop-engine conflict/deletion resolution on the phone.
 - [ ] UDP discovery on Android (desktop-to-desktop only today).
+
+### 9.8 Folder synchronization preview (Stage 6)
+
+The Android client initiates synchronization against one desktop folder pair.
+The desktop folder that participates is the pair's *other* root (the folder
+the phone already uploads to and downloads from). New message types are
+additive: `protocol_version` stays `1`, and a peer that does not understand
+them receives an `error` frame instead of data.
+
+* `sync_manifest` (Android → desktop), sent in pages:
+  `{manifest_id, folder_id, folder_name, page, pages, final, files: [FileInfo]}`
+  where `files` uses the same `FileInfo` shape as `inventory`. `manifest_id`
+  uses the transfer-id alphabet. At most 500 entries per page and 50 000 per
+  manifest; paths are validated with the same rules as transfers.
+* `sync_manifest_ack` (desktop → Android):
+  `{manifest_id, page, pages, received, final}`.
+* `sync_plan` (desktop → Android), sent in pages after the final manifest ack:
+  `{plan_id, page, pages, final, summary, items: [PlanItem]}`.
+  `summary` is `{upload, download, delete_desktop, delete_android, conflict,
+  baseline, skip, blocked, blocked_reason}`.
+* `PlanItem`:
+
+  ```json
+  {
+    "rel_path": "docs/report.pdf",
+    "action": "upload | download | delete_desktop | delete_android | conflict | baseline | skip",
+    "reason": "new_on_android | new_on_desktop | android_modified | desktop_modified | modified_on_both | no_baseline | deleted_on_android | deleted_on_desktop | identical | both_deleted | case_collision | path_collision | too_large",
+    "requires_confirmation": false,
+    "ancestor_hash": null,
+    "next_version": 1,
+    "detail": "",
+    "desktop": {"exists": true, "sha256": "hex", "size": 1, "mtime_ns": 0, "version": 1},
+    "android": {"exists": true, "sha256": "hex", "size": 1, "mtime_ns": 0, "version": 1}
+  }
+  ```
+
+* `sync_apply` (Android → desktop):
+  `{plan_id, decisions: [{rel_path, decision}]}`. Decisions are `apply`,
+  `skip`, `confirm_delete`, `restore`, `keep_android`, `keep_desktop`,
+  `keep_both`. Upload, download and baseline items default to `apply`;
+  deletion and conflict items require an explicit decision. Every approved
+  path is revalidated against the desktop scan, then the desktop answers
+  `sync_result`:
+  `{plan_id, status: "applying" | "done", remaining, desktop_items,
+  approved_items}`. `approved_items` are the items the phone still has to
+  execute; baseline items are applied by the desktop immediately.
+* Uploads approved by a plan are checked again at `file_put` time: if the
+  desktop destination no longer matches the preview snapshot (changed or
+  newly appeared), the upload is rejected and a fresh preview is required.
+* `sync_item_ack` (Android → desktop), sent after each phone-side action:
+  `{plan_id, rel_path, status: "ok" | "failed", sha256, detail}`. For `ok`,
+  the hash must match the plan and the verified desktop copy; only then are
+  ancestor, version and history updated. The reply is a `sync_result` with
+  the remaining approved count.
+* Plan item `status`: `pending`, `approved`, `done`, `failed`, `skipped` or
+  `stale`.
+* `sync_cancel` (Android → desktop): `{plan_id}` answered by `sync_result`
+  `{plan_id, status: "cancelled"}`.
+* Plans expire after 10 minutes and are superseded by a newer manifest from
+  the same device. A plan is never applied automatically: transfers,
+  deletions and conflicts require explicit confirmation. Twenty or more
+  proposed deletions mark the plan `blocked`.
+* Decisions use SHA-256 content hashes and the last agreed ancestor, never
+  timestamps. `upload`/`download` items go through the existing verified
+  `file_put` / `file_request` paths once applied.
+
+Not yet implemented: deletion and conflict decisions (`confirm_delete`,
+`restore`, `keep_android`, `keep_desktop`, `keep_both`) are rejected by the
+desktop for now, and the Android-side manifest/plan/apply UI is still
+pending. The desktop implements preview, apply for transfers and baselines,
+item acknowledgement and cancellation.
