@@ -95,4 +95,15 @@
     <string name="disconnected_message">Disconnected.</string>
     <string name="already_connecting">Connection already in progress.</string>
     <string name="device_name_label">This device</string>
+    <string name="choose_desktop_pair_sync">Choose the desktop folder pair to sync</string>
+    <string name="choose_android_folder">Choose the phone folder</string>
+    <string name="sync_preview_title">Sync preview</string>
+    <string name="sync_summary_line">To send: %1$d · To receive: %2$d</string>
+    <string name="sync_summary_deletions">Deletions: %1$d</string>
+    <string name="sync_summary_conflicts">Conflicts: %1$d</string>
+    <string name="sync_summary_skipped">Skipped: %1$d</string>
+    <string name="sync_blocked">Blocked: %1$s</string>
+    <string name="sync_apply">Apply</string>
+    <string name="sync_resolve">Resolve…</string>
+    <string name="sync_skip_rest">Skip the rest</string>
 </resources>

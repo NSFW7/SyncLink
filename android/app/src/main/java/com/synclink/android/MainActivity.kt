@@ -24,6 +24,9 @@ import com.synclink.android.folders.FolderRecord
 import com.synclink.android.folders.formatFileSize
 import com.synclink.android.net.DesktopFile
 import com.synclink.android.net.DesktopPair
+import com.synclink.android.sync.SyncActions
+import com.synclink.android.sync.SyncDecisions
+import com.synclink.android.sync.SyncPreview
 import com.synclink.android.transfers.TransferDirection
 import com.synclink.android.transfers.TransferRecord
 import com.synclink.android.transfers.TransferSanitizer
@@ -120,7 +123,13 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        binding.syncNowButton.setOnClickListener { viewModel.actionNotAvailable(getString(R.string.sync_now)) }
+        binding.syncNowButton.setOnClickListener {
+            if (!viewModel.uiState.value.isConnected) {
+                showMessage(getString(R.string.connect_first_transfer))
+            } else {
+                startSyncFlow()
+            }
+        }
         binding.clearTransfersButton.setOnClickListener { viewModel.clearFinishedTransfers() }
 
         lifecycleScope.launch {
@@ -142,6 +151,15 @@ class MainActivity : AppCompatActivity() {
                 }
                 launch {
                     viewModel.folderEvents.collect { message -> showMessage(message) }
+                }
+                launch {
+                    viewModel.syncBusy.collect { busy ->
+                        binding.syncNowButton.isEnabled =
+                            !busy && viewModel.uiState.value.isConnected
+                    }
+                }
+                launch {
+                    viewModel.syncEvents.collect { event -> renderSyncEvent(event) }
                 }
                 launch {
                     viewModel.activity.collect { items -> renderActivity(items) }
@@ -180,11 +198,10 @@ class MainActivity : AppCompatActivity() {
         binding.portInput.isEnabled = !state.isConnecting && !state.isConnected
         binding.pairingCodeInput.isEnabled = !state.isConnecting && !state.isConnected
 
-        // Upload/download are manual transfers over the encrypted session.
-        // Automatic synchronization remains out of scope for this stage.
+        // Upload/download are manual transfers; Sync Now previews a folder sync.
         binding.uploadButton.isEnabled = state.isConnected
         binding.downloadButton.isEnabled = state.isConnected
-        binding.syncNowButton.isEnabled = false
+        binding.syncNowButton.isEnabled = state.isConnected && !viewModel.syncBusy.value
     }
 
     private fun renderFolders(folders: List<FolderRecord>) {
@@ -497,6 +514,120 @@ class MainActivity : AppCompatActivity() {
                 }
                 .show()
         }
+    }
+
+    private fun startSyncFlow() {
+        lifecycleScope.launch {
+            val pairs = try {
+                viewModel.desktopPairs()
+            } catch (exc: Exception) {
+                showMessage(transferErrorMessage(exc))
+                return@launch
+            }
+            if (pairs.isEmpty()) {
+                showMessage(getString(R.string.no_desktop_pairs))
+                return@launch
+            }
+            showPairDialog(R.string.choose_desktop_pair_sync, pairs) { pair ->
+                chooseSyncFolder(pair)
+            }
+        }
+    }
+
+    private fun chooseSyncFolder(pair: DesktopPair) {
+        val folders = viewModel.folders.value.filter { it.canBrowse }
+        if (folders.isEmpty()) {
+            showMessage(getString(R.string.add_folder_first_for_download))
+            return
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.choose_android_folder)
+            .setItems(folders.map { it.displayName }.toTypedArray()) { _, which ->
+                viewModel.requestSyncPreview(pair, folders[which])
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun renderSyncEvent(event: SyncEvent) {
+        when (event) {
+            is SyncEvent.PreviewReady -> showSyncPreviewDialog(event.preview)
+            is SyncEvent.Message -> showMessage(event.text)
+            is SyncEvent.Applied -> showMessage(event.text)
+        }
+    }
+
+    private fun showSyncPreviewDialog(preview: SyncPreview) {
+        val summary = preview.summary
+        val text = buildString {
+            append(getString(R.string.sync_summary_line, summary.upload, summary.download))
+            if (summary.deletions > 0) {
+                append("\n")
+                append(getString(R.string.sync_summary_deletions, summary.deletions))
+            }
+            if (summary.conflict > 0) {
+                append("\n")
+                append(getString(R.string.sync_summary_conflicts, summary.conflict))
+            }
+            if (summary.skip > 0) {
+                append("\n")
+                append(getString(R.string.sync_summary_skipped, summary.skip))
+            }
+            if (summary.blocked) {
+                append("\n")
+                append(getString(R.string.sync_blocked, summary.blockedReason))
+            }
+            preview.items.take(12).forEach { item ->
+                append("\n• ")
+                append(item.action)
+                append(": ")
+                append(item.relPath)
+            }
+            if (preview.items.size > 12) append("\n…")
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.sync_preview_title)
+            .setMessage(text)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setNeutralButton(R.string.sync_resolve) { _, _ -> resolveSyncItems(preview) }
+            .setPositiveButton(R.string.sync_apply) { _, _ ->
+                viewModel.applySyncPreview(preview, emptyMap())
+            }
+            .show()
+    }
+
+    private fun resolveSyncItems(preview: SyncPreview) {
+        val pending = preview.items.filter { it.needsResolution }.toMutableList()
+        val decisions = mutableMapOf<String, String>()
+        fun next() {
+            val item = if (pending.isEmpty()) null else pending.removeAt(0)
+            if (item == null) {
+                viewModel.applySyncPreview(preview, decisions)
+                return
+            }
+            val options = if (item.action == SyncActions.CONFLICT) {
+                listOf(
+                    SyncDecisions.KEEP_ANDROID,
+                    SyncDecisions.KEEP_DESKTOP,
+                    SyncDecisions.KEEP_BOTH,
+                    SyncDecisions.SKIP
+                )
+            } else {
+                listOf(SyncDecisions.CONFIRM_DELETE, SyncDecisions.RESTORE, SyncDecisions.SKIP)
+            }
+            MaterialAlertDialogBuilder(this)
+                .setTitle(item.relPath)
+                .setMessage(item.detail.ifBlank { item.action })
+                .setItems(options.toTypedArray()) { _, which ->
+                    decisions[item.relPath] = options[which]
+                    next()
+                }
+                .setNegativeButton(R.string.sync_skip_rest) { _, _ ->
+                    viewModel.applySyncPreview(preview, decisions)
+                }
+                .show()
+        }
+        next()
     }
 
     private fun showPairDialog(titleRes: Int, pairs: List<DesktopPair>, onChosen: (DesktopPair) -> Unit) {

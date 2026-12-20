@@ -8,6 +8,8 @@ object ProtocolConstants {
     const val DEFAULT_PORT = 47821
     const val DEFAULT_DISCOVERY_PORT = 47822
     const val HANDSHAKE_TIMEOUT_MS = 15_000L
+    const val SYNC_PAGE_SIZE = 500
+    const val CAPABILITY_SYNC_V1 = "sync_v1"
 }
 
 object MessageTypes {
@@ -31,4 +33,12 @@ object MessageTypes {
     const val PONG = "pong"
     const val GOODBYE = "goodbye"
     const val ERROR = "error"
+    const val SYNC_MANIFEST = "sync_manifest"
+    const val SYNC_MANIFEST_ACK = "sync_manifest_ack"
+    const val SYNC_PLAN = "sync_plan"
+    const val SYNC_INVITE = "sync_invite"
+    const val SYNC_APPLY = "sync_apply"
+    const val SYNC_ITEM_ACK = "sync_item_ack"
+    const val SYNC_RESULT = "sync_result"
+    const val SYNC_CANCEL = "sync_cancel"
 }

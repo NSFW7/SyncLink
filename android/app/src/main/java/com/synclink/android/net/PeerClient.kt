@@ -6,6 +6,9 @@ import com.synclink.android.protocol.DeviceInfo
 import com.synclink.android.protocol.Message
 import com.synclink.android.protocol.MessageTypes
 import com.synclink.android.protocol.ProtocolConstants
+import com.synclink.android.sync.ManifestAck
+import com.synclink.android.sync.SyncPlanPage
+import com.synclink.android.sync.SyncResult
 import com.synclink.android.transfers.TransferSanitizer
 import com.synclink.android.transfers.TransferState
 import com.google.gson.Gson
@@ -41,6 +44,23 @@ class PeerClient(
     private val receiveLock = Any()
     var peerInfo: DeviceInfo? = null
         private set
+
+    @Volatile
+    var pendingInvite: SyncInvite? = null
+        private set
+
+    fun consumeInvite(): SyncInvite? {
+        val invite = pendingInvite
+        pendingInvite = null
+        return invite
+    }
+
+    private fun recordInvite(message: Message) {
+        pendingInvite = SyncInvite(
+            pairId = (message.payload["pair_id"] as? String) ?: message.pairId,
+            folderId = (message.payload["folder_id"] as? String).orEmpty()
+        )
+    }
 
     val isConnected: Boolean
         get() = socket != null && sessionKey != null && socket?.isConnected == true && socket?.isClosed == false
@@ -239,6 +259,7 @@ class PeerClient(
                         )
                     )
                 }
+                MessageTypes.SYNC_INVITE -> recordInvite(response)
                 MessageTypes.ERROR -> throw PeerTransferException(
                     payloadString(response.payload, "detail").ifBlank { "remote error" }
                 )
@@ -545,6 +566,10 @@ class PeerClient(
                         )
                         continue
                     }
+                    MessageTypes.SYNC_INVITE -> {
+                        recordInvite(frame)
+                        continue
+                    }
                     MessageTypes.ERROR -> throw PeerTransferException(
                         payloadString(frame.payload, "detail").ifBlank { "remote error" }
                     )
@@ -614,4 +639,68 @@ class PeerClient(
             throw PeerTransferException(exc.message ?: "connection lost during download", exc)
         }
     }
+
+    // ------------------------------------------------------------ sync control
+    fun sendManifestPage(pairId: String, payload: Map<String, Any?>): ManifestAck {
+        val response = request(
+            Message.make(MessageTypes.SYNC_MANIFEST, localDevice.deviceId, pairId, payload),
+            setOf(MessageTypes.SYNC_MANIFEST_ACK)
+        )
+        return ManifestAck.fromMap(response.payload)
+    }
+
+    fun readPlanPage(): SyncPlanPage = SyncPlanPage.fromMap(
+        waitFor(setOf(MessageTypes.SYNC_PLAN)).payload
+    )
+
+    fun applySyncPlan(
+        pairId: String,
+        planId: String,
+        decisions: List<Map<String, Any?>>
+    ): SyncResult = SyncResult.fromMap(
+        request(
+            Message.make(
+                MessageTypes.SYNC_APPLY,
+                localDevice.deviceId,
+                pairId,
+                mapOf("plan_id" to planId, "decisions" to decisions)
+            ),
+            setOf(MessageTypes.SYNC_RESULT)
+        ).payload
+    )
+
+    fun ackSyncItem(
+        pairId: String,
+        planId: String,
+        relPath: String,
+        status: String,
+        sha256: String? = null,
+        detail: String? = null
+    ): SyncResult {
+        val payload = linkedMapOf<String, Any?>(
+            "plan_id" to planId,
+            "rel_path" to relPath,
+            "status" to status
+        )
+        if (sha256 != null) payload["sha256"] = sha256
+        if (detail != null) payload["detail"] = detail
+        return SyncResult.fromMap(
+            request(
+                Message.make(MessageTypes.SYNC_ITEM_ACK, localDevice.deviceId, pairId, payload),
+                setOf(MessageTypes.SYNC_RESULT)
+            ).payload
+        )
+    }
+
+    fun cancelSyncPlan(pairId: String, planId: String): SyncResult = SyncResult.fromMap(
+        request(
+            Message.make(
+                MessageTypes.SYNC_CANCEL,
+                localDevice.deviceId,
+                pairId,
+                mapOf("plan_id" to planId)
+            ),
+            setOf(MessageTypes.SYNC_RESULT)
+        ).payload
+    )
 }

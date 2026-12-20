@@ -153,6 +153,33 @@ object AndroidTransferFiles {
         }
     }
 
+    /** Resolve a POSIX-style relative path inside a registered SAF tree. */
+    fun findInTree(context: Context, treeUri: String, relPath: String): DocumentFile? {
+        val root = DocumentFile.fromTreeUri(context.applicationContext, Uri.parse(treeUri))
+            ?: return null
+        if (!root.isDirectory) return null
+        var current = root
+        val parts = relPath.split('/').filter { it.isNotEmpty() }
+        for ((index, part) in parts.withIndex()) {
+            val child = current.listFiles().firstOrNull { it.name == part } ?: return null
+            if (index == parts.lastIndex) return child
+            if (!child.isDirectory) return null
+            current = child
+        }
+        return current
+    }
+
+    /** Create (or find) nested directories below a writable tree root. */
+    fun ensureDirectory(context: Context, treeUri: String, relDir: String): DocumentFile {
+        var current = folderDocument(context, treeUri)
+        for (part in relDir.split('/').filter { it.isNotEmpty() }) {
+            current = current.listFiles().firstOrNull { it.isDirectory && it.name == part }
+                ?: current.createDirectory(part)
+                ?: throw FileNotFoundException("could not create folder: $part")
+        }
+        return current
+    }
+
     fun publishDownload(
         context: Context,
         tempUriString: String,

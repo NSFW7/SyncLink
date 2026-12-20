@@ -16,6 +16,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
@@ -33,6 +35,17 @@ class TransferService(
     private val cancelRequested = ConcurrentHashMap.newKeySet<String>()
     private val lastPersistAt = mutableMapOf<String, Long>()
     private var workerJob: Job? = null
+
+    @Volatile
+    private var syncSessionActive = false
+
+    fun beginSyncSession() {
+        syncSessionActive = true
+    }
+
+    fun endSyncSession() {
+        syncSessionActive = false
+    }
 
     private var recordsList: List<TransferRecord> = store.load().map { record ->
         if (record.state.isActive) {
@@ -95,9 +108,70 @@ class TransferService(
 
     private fun requireIdlePeer(): PeerClient {
         val peer = peerOrNull() ?: throw PeerTransferException("Connect to the desktop first")
+        if (syncSessionActive) throw PeerTransferException("A folder sync is running")
         val busy = synchronized(lock) { recordsList.any { it.state.isActive } }
         if (busy) throw PeerTransferException("Wait for the current transfer to finish")
         return peer
+    }
+
+    /** Wait until one record leaves the active states (queued..verifying). */
+    suspend fun awaitTransfer(id: String): TransferRecord = transfers
+        .mapNotNull { records -> records.firstOrNull { it.id == id } }
+        .first { !it.state.isActive }
+
+    /** Queue an upload that a sync plan approved (path relative to the SAF tree). */
+    suspend fun enqueueSyncUpload(
+        pair: DesktopPair,
+        folder: FolderRecord,
+        relPath: String
+    ): TransferRecord = withContext(Dispatchers.IO) {
+        if (peerOrNull() == null) throw PeerTransferException("Connect to the desktop first")
+        val document = AndroidTransferFiles.findInTree(appContext, folder.treeUri, relPath)
+            ?: throw PeerTransferException("The file is no longer available on the phone.")
+        if (document.isDirectory) throw PeerTransferException("That path is a folder.")
+        val size = document.length()
+        val record = TransferRecord(
+            id = UUID.randomUUID().toString().replace("-", ""),
+            direction = TransferDirection.UPLOAD,
+            fileName = relPath.substringAfterLast('/'),
+            pairId = pair.id,
+            pairName = pair.name,
+            relPath = relPath,
+            sizeBytes = if (size < 0L) 0L else size,
+            sourceUri = document.uri.toString(),
+            replaceConfirmed = true,
+            state = TransferState.QUEUED
+        )
+        addRecord(record)
+        record
+    }
+
+    /** Queue a download into the matching nested SAF folder. */
+    suspend fun enqueueSyncDownload(
+        pair: DesktopPair,
+        file: DesktopFile,
+        folder: FolderRecord,
+        relPath: String
+    ): TransferRecord = withContext(Dispatchers.IO) {
+        if (peerOrNull() == null) throw PeerTransferException("Connect to the desktop first")
+        val parentRel = relPath.substringBeforeLast('/', "")
+        val parent = AndroidTransferFiles.ensureDirectory(appContext, folder.treeUri, parentRel)
+        val record = TransferRecord(
+            id = UUID.randomUUID().toString().replace("-", ""),
+            direction = TransferDirection.DOWNLOAD,
+            fileName = relPath.substringAfterLast('/'),
+            pairId = pair.id,
+            pairName = pair.name,
+            relPath = relPath,
+            sizeBytes = file.sizeBytes,
+            expectedSha256 = file.sha256,
+            destinationFolderUri = parent.uri.toString(),
+            destinationFolderName = folder.displayName,
+            replaceConfirmed = true,
+            state = TransferState.QUEUED
+        )
+        addRecord(record)
+        record
     }
 
     suspend fun listPairs(): List<DesktopPair> = withContext(Dispatchers.IO) {
@@ -122,6 +196,7 @@ class TransferService(
         pair: DesktopPair,
         replaceNames: Set<String>
     ): List<TransferRecord> = withContext(Dispatchers.IO) {
+        if (syncSessionActive) throw PeerTransferException("A folder sync is running")
         val created = mutableListOf<TransferRecord>()
         val now = System.currentTimeMillis()
         uris.forEach { uri ->
@@ -193,6 +268,7 @@ class TransferService(
         destination: FolderRecord,
         replaceConfirmed: Boolean
     ): TransferRecord? = withContext(Dispatchers.IO) {
+        if (syncSessionActive) throw PeerTransferException("A folder sync is running")
         val destName = TransferSanitizer.destinationFileName(file.relPath) ?: return@withContext null
         val record = TransferRecord(
             id = UUID.randomUUID().toString().replace("-", ""),
@@ -255,6 +331,7 @@ class TransferService(
     }
 
     fun clearFinished() {
+        if (syncSessionActive) return
         val cancelledTemps = mutableListOf<String>()
         synchronized(lock) {
             val removed = recordsList.filter {

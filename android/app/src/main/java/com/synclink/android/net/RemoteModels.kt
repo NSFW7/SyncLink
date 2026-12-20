@@ -13,3 +13,9 @@ data class DesktopFile(
 ) {
     val fileName: String get() = relPath.substringAfterLast('/').ifBlank { relPath }
 }
+
+/** Unsolicited hint that a bound desktop folder changed. */
+data class SyncInvite(
+    val pairId: String,
+    val folderId: String
+)

@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.synclink.android.crypto.IdentityStore
+import com.synclink.android.folders.AndroidFolderChildrenSource
 import com.synclink.android.folders.AndroidFolderNames
 import com.synclink.android.folders.AndroidFolderPermissionChecker
 import com.synclink.android.folders.AndroidFolderStore
@@ -18,8 +19,20 @@ import com.synclink.android.net.DesktopPair
 import com.synclink.android.net.PeerClient
 import com.synclink.android.protocol.DeviceInfo
 import com.synclink.android.protocol.ProtocolConstants
+import com.synclink.android.sync.AndroidFolderScanner
+import com.synclink.android.sync.AndroidSyncEngine
+import com.synclink.android.sync.PeerSyncTransport
+import com.synclink.android.sync.SyncFileHasher
+import com.synclink.android.sync.SyncIndexEntry
+import com.synclink.android.sync.SyncIndexStore
+import com.synclink.android.sync.SyncPreview
+import com.synclink.android.sync.SyncTransferRunner
+import com.synclink.android.sync.TransferOutcome
+import com.synclink.android.sync.toManifestFile
+import com.synclink.android.transfers.AndroidTransferFiles
 import com.synclink.android.transfers.TransferRecord
 import com.synclink.android.transfers.TransferService
+import com.synclink.android.transfers.TransferState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,6 +82,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _folderEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val folderEvents: SharedFlow<String> = _folderEvents.asSharedFlow()
+
+    private val syncIndexStore by lazy { SyncIndexStore(getApplication()) }
+
+    private val _syncBusy = MutableStateFlow(false)
+    val syncBusy: StateFlow<Boolean> = _syncBusy.asStateFlow()
+
+    private val _syncEvents = MutableSharedFlow<SyncEvent>(extraBufferCapacity = 8)
+    val syncEvents: SharedFlow<SyncEvent> = _syncEvents.asSharedFlow()
 
     private val transferService by lazy {
         TransferService(
@@ -226,6 +247,154 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         appendActivity("Cleared completed transfer history.")
     }
 
+    // ------------------------------------------------------------------ sync
+    private fun transfersBusy(): Boolean =
+        transferService.transfers.value.any { it.state.isActive }
+
+    fun requestSyncPreview(pair: DesktopPair, folder: FolderRecord) {
+        if (_syncBusy.value) return
+        if (transfersBusy()) {
+            _syncEvents.tryEmit(SyncEvent.Message("Wait for the current transfer to finish."))
+            return
+        }
+        activeClient?.consumeInvite()?.let { invite ->
+            appendActivity("Desktop reported changes in pair ${invite.pairId.take(8)}.")
+        }
+        _syncBusy.value = true
+        transferService.beginSyncSession()
+        viewModelScope.launch {
+            try {
+                val preview = withContext(Dispatchers.IO) {
+                    val client = activeClient
+                        ?: throw IllegalStateException("Connect to the desktop first")
+                    val source = AndroidFolderChildrenSource(getApplication(), folder.treeUri)
+                    val hasher = SyncFileHasher { uri ->
+                        AndroidTransferFiles.hashUri(getApplication(), Uri.parse(uri))
+                    }
+                    val index = syncIndexStore.load(folder.id, pair.id)
+                    val scan = AndroidFolderScanner(source, hasher, index).scan(folder.treeUri)
+                    syncIndexStore.save(
+                        folder.id,
+                        pair.id,
+                        scan.files.map {
+                            SyncIndexEntry(it.relPath, it.sizeBytes, it.mtimeMs, it.sha256)
+                        }
+                    )
+                    syncIndexStore.remove(folder.id, pair.id, scan.deleted)
+                    val engine = AndroidSyncEngine(PeerSyncTransport(client), transferRunner())
+                    engine.requestPreview(
+                        pairId = pair.id,
+                        pairName = pair.name,
+                        folder = folder,
+                        manifest = scan.files.map { it.toManifestFile() }
+                    )
+                }
+                _syncEvents.tryEmit(SyncEvent.PreviewReady(preview))
+            } catch (exc: Exception) {
+                _syncEvents.tryEmit(
+                    SyncEvent.Message(
+                        exc.message?.takeIf { it.isNotBlank() } ?: "Sync preview failed"
+                    )
+                )
+            } finally {
+                transferService.endSyncSession()
+                _syncBusy.value = false
+            }
+        }
+    }
+
+    fun applySyncPreview(preview: SyncPreview, decisions: Map<String, String>) {
+        if (_syncBusy.value) return
+        if (transfersBusy()) {
+            _syncEvents.tryEmit(SyncEvent.Message("Wait for the current transfer to finish."))
+            return
+        }
+        _syncBusy.value = true
+        transferService.beginSyncSession()
+        viewModelScope.launch {
+            try {
+                val outcome = withContext(Dispatchers.IO) {
+                    val client = activeClient
+                        ?: throw IllegalStateException("Connect to the desktop first")
+                    val engine = AndroidSyncEngine(PeerSyncTransport(client), transferRunner())
+                    engine.apply(preview, decisions)
+                }
+                syncIndexStore.remove(
+                    preview.folder.id,
+                    preview.pairId,
+                    preview.items.map { it.relPath }
+                )
+                _syncEvents.tryEmit(
+                    if (outcome.failedItems.isEmpty()) {
+                        SyncEvent.Applied("Sync finished.")
+                    } else {
+                        SyncEvent.Applied(
+                            "Sync finished with ${outcome.failedItems.size} failed item(s)."
+                        )
+                    }
+                )
+            } catch (exc: Exception) {
+                _syncEvents.tryEmit(
+                    SyncEvent.Message(
+                        exc.message?.takeIf { it.isNotBlank() } ?: "Sync failed"
+                    )
+                )
+            } finally {
+                transferService.endSyncSession()
+                _syncBusy.value = false
+            }
+        }
+    }
+
+    private fun transferRunner(): SyncTransferRunner = object : SyncTransferRunner {
+        override suspend fun upload(
+            pairId: String,
+            pairName: String,
+            folder: FolderRecord,
+            relPath: String
+        ): TransferOutcome {
+            val record = transferService.enqueueSyncUpload(
+                DesktopPair(pairId, pairName), folder, relPath
+            )
+            val finished = transferService.awaitTransfer(record.id)
+            return if (finished.state == TransferState.COMPLETED) {
+                TransferOutcome(true, finished.expectedSha256, null)
+            } else {
+                TransferOutcome(false, null, finished.errorMessage ?: "Upload failed")
+            }
+        }
+
+        override suspend fun download(
+            pairId: String,
+            pairName: String,
+            folder: FolderRecord,
+            relPath: String,
+            sha256: String,
+            sizeBytes: Long
+        ): TransferOutcome {
+            val record = transferService.enqueueSyncDownload(
+                DesktopPair(pairId, pairName),
+                DesktopFile(relPath = relPath, sizeBytes = sizeBytes, sha256 = sha256),
+                folder,
+                relPath
+            )
+            val finished = transferService.awaitTransfer(record.id)
+            return if (finished.state == TransferState.COMPLETED) {
+                TransferOutcome(true, sha256, null)
+            } else {
+                TransferOutcome(false, null, finished.errorMessage ?: "Download failed")
+            }
+        }
+
+        override suspend fun delete(folder: FolderRecord, relPath: String): Boolean =
+            withContext(Dispatchers.IO) {
+                val document = AndroidTransferFiles.findInTree(
+                    getApplication(), folder.treeUri, relPath
+                ) ?: return@withContext true
+                runCatching { document.delete() }.getOrDefault(false)
+            }
+    }
+
     private fun handleConnectionLostDuringTransfer() {
         closeActiveClient()
         _uiState.update {
@@ -286,7 +455,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             com.synclink.android.crypto.Crypto.ed25519PublicRawFromSeed(identity)
                         ),
                         address = "",
-                        lastSeen = ""
+                        lastSeen = "",
+                        capabilities = listOf(ProtocolConstants.CAPABILITY_SYNC_V1)
                     )
                     val code = pairingCode?.trim()?.takeIf { it.isNotEmpty() }
                     val client = PeerClient(
@@ -396,4 +566,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         private const val KEY_ADDRESS = "server_address"
         private const val KEY_PORT = "server_port"
     }
+}
+
+sealed class SyncEvent {
+    data class PreviewReady(val preview: SyncPreview) : SyncEvent()
+    data class Message(val text: String) : SyncEvent()
+    data class Applied(val text: String) : SyncEvent()
 }
