@@ -23,9 +23,10 @@ applied. No cloud storage, no account, and no internet connection required.
 | 5 | Bidirectional file transfer engine | Complete |
 | 6 | Two-way folder synchronization (preview → apply) | Complete — automated tests pass on both platforms; physical-device testing owner-reported |
 
-This repository is being prepared for its first public release. See
-[docs/GITHUB_PUBLICATION_CHECKLIST.md](docs/GITHUB_PUBLICATION_CHECKLIST.md)
-for the current publication-readiness state.
+**v0.6.1 is publicly released** (source release): https://github.com/NSFW7/SyncLink/releases/tag/v0.6.1
+
+The project remains beta software. Known validation limitations are documented below and in
+[docs/GITHUB_PUBLICATION_CHECKLIST.md](docs/GITHUB_PUBLICATION_CHECKLIST.md).
 
 ## Features
 
@@ -236,8 +237,8 @@ More detail in [docs/architecture.md](docs/architecture.md) and
 - **Stage 6 (complete):** two-way folder synchronization with preview,
   conflict and deletion resolution, on desktop and Android.
 - **Next:** automatic background monitoring and auto-apply for non-destructive
-  changes, UDP discovery on Android, Windows desktop verification, and a
-  signed public release.
+  changes, UDP discovery on Android, Windows desktop verification, and future
+  production signing/packaging work (signed release artifacts/installers).
 
 ## Contributing
 

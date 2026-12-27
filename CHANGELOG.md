@@ -1,14 +1,11 @@
 # Changelog
 
 All notable changes to SyncLink are documented here. Format based on
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Version numbers below
-are development milestones; the first public GitHub release will be tagged
-once publication is explicitly approved (see
-`docs/GITHUB_PUBLICATION_CHECKLIST.md`).
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- No unreleased changes recorded yet. Public release/push remains pending explicit owner approval.
+- No unreleased changes recorded yet.
 
 ## [0.6.1] — Stage 6: Folder Synchronization
 

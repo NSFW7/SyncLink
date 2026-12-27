@@ -2,11 +2,10 @@
 
 ## Status
 
-SyncLink is **pre-release software** being prepared for its first public
-GitHub release. It has not undergone an independent professional security
-audit. Treat it as beta software and protect your data accordingly: keep
-pairing codes private, only pair with devices you own or trust, and keep
-backups of important files.
+**SyncLink v0.6.1 is publicly released, but the project remains beta software.**
+It has not undergone an independent professional security audit. Protect your
+data accordingly: keep pairing codes private, only pair with devices you own or
+trust, and keep backups of important files.
 
 ## Reporting a vulnerability
 

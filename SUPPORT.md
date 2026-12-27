@@ -7,8 +7,8 @@ Need help with SyncLink? Start here.
 - Check the [README](README.md) and [docs/](docs/) — especially
   [installation.md](docs/installation.md), [usage.md](docs/usage.md), and
   [testing.md](docs/testing.md).
-- Search existing issues (once the repository is public) to see whether your
-  question or problem is already covered.
+- Search existing issues at https://github.com/NSFW7/SyncLink/issues to see
+  whether your question or problem is already covered.
 - Make sure both devices are on the same reachable local network (same Wi-Fi,
   or a phone/desktop hotspot) and that TCP port 47821 is reachable. The
   Android app connects by manual IP; UDP discovery is desktop-to-desktop only
