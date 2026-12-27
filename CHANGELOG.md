@@ -8,18 +8,9 @@ once publication is explicitly approved (see
 
 ## [Unreleased]
 
-### Added
+- No unreleased changes recorded yet. Public release/push remains pending explicit owner approval.
 
-- GitHub publication preparation: rewritten root README, contributing/security/
-  support documentation, architecture/installation/usage/testing docs,
-  issue/PR templates, CI workflow, branding assets, and a proper Android
-  launcher icon. Android `versionName` bumped to `0.5.0` to reflect the
-  Stage 5 milestone.
-- MIT licence added (owner-approved; Copyright (c) 2026 SyncLink
-  contributors). Final publication approval is still pending; nothing has
-  been publicly released.
-
-## [0.6.0] — Stage 6: Folder Synchronization
+## [0.6.1] — Stage 6: Folder Synchronization
 
 ### Added
 
@@ -38,6 +29,7 @@ once publication is explicitly approved (see
   preview/resolution/apply UI on top of the verified Stage 5 transfers.
 - `sync_v1` capability and a rate-limited `sync_invite` when a bound desktop
   folder changes.
+- Desktop and Android UI refresh, including Android Settings and User Guide screens.
 - Protocol documentation (§9.8) plus Python and Kotlin tests for the new flow.
 
 ### Fixed
@@ -48,14 +40,15 @@ once publication is explicitly approved (see
 - GitHub Actions: installed the Qt system libraries for the Python job, moved
   the Android job to `android-actions/setup-android@v4`, and added lint to the
   Gradle invocation.
+- Android-originated deletion propagation is now fail-closed: Android SAF/manifest absence is not treated as proof of deletion and does not generate desktop deletion actions. Desktop-originated deletions remain explicit.
+- Android SAF hardening: scan fails closed on unidentified entries, sync preview preflights persisted read/write folder access, and transfer destination handling preserves the granted tree URI for SAF writes.
+- Sync apply safety: unresolved transfers/conflicts/deletions default to skip (no silent apply).
 
 ### Verified
 
-- Python suite: 145 tests passed (macOS and Ubuntu CI).
-- Android: 60 JVM tests passed, the debug APK builds, and `lintDebug` reports
-  0 errors / 24 warnings. Both GitHub Actions jobs are green.
-- The project owner reports successful Stage 6 synchronization, conflict and
-  deletion testing on physical devices.
+- Desktop Python suite (local, this prep run): **156 passed, 2 failed**. Failures are known environment-sensitive local-network discovery checks (`tests/test_hardening.py::test_real_interface_discovery`, `tests/test_network.py::test_discovery_detects_device`).
+- Android (local): `:app:testDebugUnitTest` and `:app:assembleDebug` passed.
+- Previous Stage 6 physical-device synchronization was owner-reported; no new physical-device smoke test was run in this audit.
 
 ## [0.5.0] — Stage 5: File Transfer Engine
 

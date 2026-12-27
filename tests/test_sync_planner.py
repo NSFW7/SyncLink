@@ -166,16 +166,14 @@ def test_no_baseline_with_different_content_is_a_conflict():
     assert item.reason == "no_baseline"
 
 
-def test_deleted_on_android_requires_confirmation():
+def test_android_missing_from_manifest_does_not_generate_desktop_delete():
     states = {
         ("gone.txt", SIDE_ANDROID): state("gone.txt", SIDE_ANDROID, ancestor=HASH_A),
     }
     plan = make_plan(desktop={"gone.txt": info("gone.txt")}, states=states)
-    item = by_path(plan)["gone.txt"]
-    assert item.action == SYNC_ACTION_DELETE_DESKTOP
-    assert item.reason == "deleted_on_android"
-    assert item.requires_confirmation
-    assert plan.summary.delete_desktop == 1
+    assert "gone.txt" not in by_path(plan)
+    assert plan.summary.delete_desktop == 0
+    assert plan.summary.delete_android == 0
 
 
 def test_deleted_on_desktop_requires_confirmation():
@@ -190,14 +188,13 @@ def test_deleted_on_desktop_requires_confirmation():
     assert plan.summary.delete_android == 1
 
 
-def test_changed_survivor_is_flagged_before_deleting():
+def test_android_missing_changed_survivor_does_not_generate_desktop_delete():
     states = {
         ("gone.txt", SIDE_ANDROID): state("gone.txt", SIDE_ANDROID, ancestor=HASH_A),
     }
     plan = make_plan(desktop={"gone.txt": info("gone.txt", HASH_B)}, states=states)
-    item = by_path(plan)["gone.txt"]
-    assert item.action == SYNC_ACTION_DELETE_DESKTOP
-    assert "safer" in item.detail
+    assert "gone.txt" not in by_path(plan)
+    assert plan.summary.delete_desktop == 0
 
 
 def test_both_deleted_updates_baseline():
@@ -253,12 +250,12 @@ def test_path_prefix_collision_skips_both_paths():
 
 
 def test_mass_deletion_blocks_the_plan():
-    desktop = {f"f{index}.txt": info(f"f{index}.txt") for index in range(MASS_DELETION_THRESHOLD)}
+    android = {f"f{index}.txt": info(f"f{index}.txt") for index in range(MASS_DELETION_THRESHOLD)}
     states = {}
-    for rel_path in desktop:
+    for rel_path in android:
         states[(rel_path, SIDE_DESKTOP)] = state(rel_path, SIDE_DESKTOP)
         states[(rel_path, SIDE_ANDROID)] = state(rel_path, SIDE_ANDROID)
-    plan = make_plan(desktop=desktop, states=states)
+    plan = make_plan(android=android, states=states)
     assert plan.summary.blocked
     assert "deletions" in plan.summary.blocked_reason
-    assert plan.summary.delete_desktop >= MASS_DELETION_THRESHOLD
+    assert plan.summary.delete_android >= MASS_DELETION_THRESHOLD

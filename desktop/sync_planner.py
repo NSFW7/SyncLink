@@ -153,8 +153,12 @@ def _item_from_decision(
             android=android,
         )
     if decision.kind == DECISION_DELETION:
-        survivor_state = d_state if decision.missing_side == DEVICE_OTHER else a_state
-        missing_state = a_state if decision.missing_side == DEVICE_OTHER else d_state
+        # Android-originated absence is not trusted as proof of deletion (SAF listings
+        # can be incomplete). Fail closed: never propose deleting the desktop copy.
+        if decision.missing_side == DEVICE_OTHER:
+            return None
+        survivor_state = a_state
+        missing_state = d_state
         ancestor = (
             survivor_state.ancestor_hash if survivor_state else None
         ) or (missing_state.ancestor_hash if missing_state else None)
@@ -166,17 +170,6 @@ def _item_from_decision(
             if survivor_changed
             else "Deleting is only done after explicit confirmation."
         )
-        if decision.missing_side == DEVICE_OTHER:
-            return SyncPlanItem(
-                rel_path=rel_path,
-                action=SYNC_ACTION_DELETE_DESKTOP,
-                reason="deleted_on_android",
-                requires_confirmation=True,
-                ancestor_hash=ancestor,
-                desktop=desktop,
-                android=android,
-                detail=detail,
-            )
         return SyncPlanItem(
             rel_path=rel_path,
             action=SYNC_ACTION_DELETE_ANDROID,

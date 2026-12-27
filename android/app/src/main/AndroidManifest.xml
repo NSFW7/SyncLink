@@ -15,6 +15,14 @@
             android:exported="false"
             android:label="@string/browse_folder_title" />
         <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:label="@string/settings_title" />
+        <activity
+            android:name=".UserGuideActivity"
+            android:exported="false"
+            android:label="@string/user_guide_title" />
+        <activity
             android:name=".MainActivity"
             android:exported="true"
             android:windowSoftInputMode="stateHidden|adjustResize">

@@ -549,6 +549,15 @@ class SyncSessionHandler:
                         detail="Keeping the desktop copy; the phone copy is replaced.",
                     )
                 elif decision == SYNC_DECISION_KEEP_BOTH:
+                    if current is None or not current.sha256:
+                        updated.append(
+                            replace(
+                                item,
+                                status=SYNC_ITEM_STALE,
+                                detail="The desktop copy changed after the preview; request a new preview.",
+                            )
+                        )
+                        continue
                     reserved = known | {entry.rel_path for entry in items}
                     variant = self._variant_path(
                         desktop_root, item.rel_path, "desktop copy", reserved
@@ -566,7 +575,7 @@ class SyncSessionHandler:
                             sort_keys=True,
                         ),
                     )
-                    approved_item = replace(
+                    upload_item = replace(
                         item,
                         action=SYNC_ACTION_UPLOAD,
                         status=SYNC_ITEM_APPROVED,
@@ -574,6 +583,27 @@ class SyncSessionHandler:
                         desktop=SyncSideSnapshot(exists=False),
                         detail=f"Desktop version kept as {variant}; the phone copy uploads next.",
                     )
+                    download_variant = SyncPlanItem(
+                        rel_path=variant,
+                        action=SYNC_ACTION_DOWNLOAD,
+                        reason="conflict_copy",
+                        requires_confirmation=False,
+                        ancestor_hash=None,
+                        next_version=1,
+                        detail="Download the preserved desktop conflict copy to the phone.",
+                        status=SYNC_ITEM_APPROVED,
+                        desktop=SyncSideSnapshot(
+                            exists=True,
+                            sha256=current.sha256,
+                            size=current.size,
+                            mtime_ns=current.mtime_ns,
+                            version=0,
+                        ),
+                        android=SyncSideSnapshot(exists=False),
+                    )
+                    approved.extend([upload_item, download_variant])
+                    updated.extend([upload_item, download_variant])
+                    continue
                 else:
                     raise SyncSessionError(f"invalid decision for {item.rel_path}")
                 approved.append(approved_item)

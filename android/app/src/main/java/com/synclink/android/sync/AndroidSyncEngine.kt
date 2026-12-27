@@ -134,8 +134,10 @@ class AndroidSyncEngine(
         decisions.forEach { (path, decision) ->
             decisionList += SyncPayloads.decision(path, decision)
         }
+        // Safety net: unresolved conflicts/deletions and unresolved transfers must not be
+        // applied silently. Transfers require an explicit APPLY decision from the UI.
         preview.items
-            .filter { it.needsResolution && it.relPath !in decisions }
+            .filter { (it.needsResolution || it.isTransfer) && it.relPath !in decisions }
             .forEach { decisionList += SyncPayloads.decision(it.relPath, SyncDecisions.SKIP) }
 
         val result = transport.applyPlan(preview.pairId, preview.planId, decisionList)

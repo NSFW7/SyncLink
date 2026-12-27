@@ -23,6 +23,7 @@ from shared.constants import (
     SIDE_DESKTOP,
     SYNC_ACTION_BASELINE,
     SYNC_ACTION_DELETE_ANDROID,
+    SYNC_ACTION_DELETE_DESKTOP,
     SYNC_ACTION_DOWNLOAD,
     SYNC_ACTION_UPLOAD,
     SYNC_DECISION_CONFIRM_DELETE,
@@ -31,6 +32,7 @@ from shared.constants import (
     SYNC_DECISION_KEEP_DESKTOP,
     SYNC_DECISION_RESTORE,
     SYNC_ITEM_STALE,
+    SYNC_PLAN_APPLYING,
     SYNC_PLAN_CANCELLED,
     SYNC_PLAN_DONE,
 )
@@ -327,7 +329,7 @@ def test_apply_marks_item_stale_when_desktop_changed(devices):
     assert stored["items"][0]["status"] == SYNC_ITEM_STALE
 
 
-def test_apply_requires_explicit_deletion_decision(devices):
+def test_android_missing_from_manifest_preserves_desktop_survivor(devices):
     a, b = devices
     write_file(b.other / "gone.txt", "still here")
     connection, pair_id = connected(a, b)
@@ -335,18 +337,128 @@ def test_apply_requires_explicit_deletion_decision(devices):
         b.engine, b.pair.id, a.manager.device_id, "gone.txt", sha256_file(b.other / "gone.txt")
     )
     _, plan_pages = collect_plan(connection, pair_id, [])
-    plan_id = plan_pages[0].payload["plan_id"]
+    _, items = decoded_plan(plan_pages)
+    assert not any(item.rel_path == "gone.txt" and item.action == SYNC_ACTION_DELETE_DESKTOP for item in items)
+    assert (b.other / "gone.txt").exists()
+    assert (b.other / "gone.txt").read_text() == "still here"
+    assert quarantine_files(b) == []
+    states = b.engine.db.get_android_states(b.pair.id, a.manager.device_id)
+    android_state = states.get(("gone.txt", SIDE_ANDROID))
+    desktop_state = states.get(("gone.txt", SIDE_DESKTOP))
+    assert android_state is None or android_state.deleted_at is None
+    assert desktop_state is None or desktop_state.deleted_at is None
 
-    with pytest.raises(PeerError, match="explicit decision"):
-        apply_plan(connection, pair_id, plan_id)
+
+def test_apply_confirm_delete_android_marks_stale_when_desktop_copy_reappears(devices):
+    a, b = devices
+    write_file(a.other / "gone.txt", "phone copy")
+    connection, pair_id = connected(a, b)
+    seed_android_state(
+        b.engine,
+        b.pair.id,
+        a.manager.device_id,
+        "gone.txt",
+        sha256_file(a.other / "gone.txt"),
+        side=SIDE_DESKTOP,
+    )
+    _, plan_pages = collect_plan(connection, pair_id, manifest_from_folder(a.other))
+    plan_id = plan_pages[0].payload["plan_id"]
+    items = plan_pages[0].payload["items"]
+    assert items[0]["action"] == SYNC_ACTION_DELETE_ANDROID
+
+    # Desktop copy reappears after preview; old deletion decision is stale.
+    write_file(b.other / "gone.txt", "reappeared on desktop")
+    reappeared_hash = sha256_file(b.other / "gone.txt")
 
     result = apply_plan(
         connection,
         pair_id,
         plan_id,
-        decisions=[{"rel_path": "gone.txt", "decision": "skip"}],
+        decisions=[{"rel_path": "gone.txt", "decision": SYNC_DECISION_CONFIRM_DELETE}],
+    )
+
+    assert result.payload["status"] == SYNC_PLAN_DONE
+    assert result.payload["remaining"] == 0
+    assert result.payload.get("approved_items", []) == []
+
+    stored = b.engine.db.get_sync_plan(plan_id)
+    assert stored["items"][0]["status"] == SYNC_ITEM_STALE
+    assert "request a new preview" in stored["items"][0]["detail"].lower()
+    assert stored["items"][0]["status"] != "done"
+
+    # Recreated desktop file must be preserved exactly as-is.
+    assert (b.other / "gone.txt").exists()
+    assert (b.other / "gone.txt").read_text() == "reappeared on desktop"
+    assert sha256_file(b.other / "gone.txt") == reappeared_hash
+
+    states = b.engine.db.get_android_states(b.pair.id, a.manager.device_id)
+    android_state = states.get(("gone.txt", SIDE_ANDROID))
+    desktop_state = states.get(("gone.txt", SIDE_DESKTOP))
+    assert android_state is None or android_state.deleted_at is None
+    assert desktop_state is None or desktop_state.deleted_at is None
+
+
+def test_android_missing_from_manifest_does_not_propose_desktop_delete(devices):
+    a, b = devices
+    write_file(b.other / "gone.txt", "still here")
+    connection, pair_id = connected(a, b)
+    seed_android_state(
+        b.engine, b.pair.id, a.manager.device_id, "gone.txt", sha256_file(b.other / "gone.txt")
+    )
+    _, plan_pages = collect_plan(connection, pair_id, [])
+    _, items = decoded_plan(plan_pages)
+    assert not any(item.rel_path == "gone.txt" for item in items)
+    assert (b.other / "gone.txt").exists()
+    assert (b.other / "gone.txt").read_text() == "still here"
+
+
+def test_skip_download_leaves_plan_unapproved(devices):
+    a, b = devices
+    write_file(b.other / "desk.txt", "desktop version")
+    connection, pair_id = connected(a, b)
+    _, plan_pages = collect_plan(connection, pair_id, [])
+    plan_id = plan_pages[0].payload["plan_id"]
+    items = plan_pages[0].payload["items"]
+    assert items[0]["action"] == SYNC_ACTION_DOWNLOAD
+
+    result = apply_plan(
+        connection,
+        pair_id,
+        plan_id,
+        decisions=[{"rel_path": "desk.txt", "decision": "skip"}],
     )
     assert result.payload["status"] == SYNC_PLAN_DONE
+    assert result.payload["approved_items"] == []
+    assert (b.other / "desk.txt").read_text() == "desktop version"
+    stored = b.engine.db.get_sync_plan(plan_id)
+    assert stored["items"][0]["status"] == "skipped"
+
+
+def test_mixed_apply_skip_downloads(devices):
+    a, b = devices
+    write_file(b.other / "keep.txt", "keep")
+    write_file(b.other / "skip.txt", "skip")
+    connection, pair_id = connected(a, b)
+    _, plan_pages = collect_plan(connection, pair_id, [])
+    plan_id = plan_pages[0].payload["plan_id"]
+    items = {item["rel_path"]: item["action"] for item in plan_pages[0].payload["items"]}
+    assert items["keep.txt"] == SYNC_ACTION_DOWNLOAD
+    assert items["skip.txt"] == SYNC_ACTION_DOWNLOAD
+
+    result = apply_plan(
+        connection,
+        pair_id,
+        plan_id,
+        decisions=[
+            {"rel_path": "keep.txt", "decision": "apply"},
+            {"rel_path": "skip.txt", "decision": "skip"},
+        ],
+    )
+    approved = {item["rel_path"] for item in result.payload["approved_items"]}
+    assert approved == {"keep.txt"}
+    stored = {item["rel_path"]: item["status"] for item in b.engine.db.get_sync_plan(plan_id)["items"]}
+    assert stored["keep.txt"] == "approved"
+    assert stored["skip.txt"] == "skipped"
 
 
 def test_apply_rejects_blocked_mass_deletion(devices):
@@ -354,11 +466,16 @@ def test_apply_rejects_blocked_mass_deletion(devices):
     connection, pair_id = connected(a, b)
     for index in range(20):
         rel = f"f{index}.txt"
-        write_file(b.other / rel, f"content {index}")
+        write_file(a.other / rel, f"content {index}")
         seed_android_state(
-            b.engine, b.pair.id, a.manager.device_id, rel, sha256_file(b.other / rel)
+            b.engine,
+            b.pair.id,
+            a.manager.device_id,
+            rel,
+            sha256_file(a.other / rel),
+            side=SIDE_DESKTOP,
         )
-    _, plan_pages = collect_plan(connection, pair_id, [])
+    _, plan_pages = collect_plan(connection, pair_id, manifest_from_folder(a.other))
     assert plan_pages[0].payload["summary"]["blocked"] is True
     with pytest.raises(PeerError, match="mass deletion"):
         apply_plan(connection, pair_id, plan_pages[0].payload["plan_id"])
@@ -399,7 +516,7 @@ def quarantine_files(device):
     return sorted(folder.iterdir()) if folder.is_dir() else []
 
 
-def test_confirm_delete_quarantines_desktop_copy(devices):
+def test_android_missing_from_manifest_does_not_quarantine_or_mark_deleted(devices):
     a, b = devices
     write_file(b.other / "gone.txt", "still here")
     connection, pair_id = connected(a, b)
@@ -407,24 +524,18 @@ def test_confirm_delete_quarantines_desktop_copy(devices):
         b.engine, b.pair.id, a.manager.device_id, "gone.txt", sha256_file(b.other / "gone.txt")
     )
     _, plan_pages = collect_plan(connection, pair_id, [])
-    plan_id = plan_pages[0].payload["plan_id"]
-
-    result = apply_plan(
-        connection,
-        pair_id,
-        plan_id,
-        decisions=[{"rel_path": "gone.txt", "decision": SYNC_DECISION_CONFIRM_DELETE}],
-    )
-    assert result.payload["status"] == SYNC_PLAN_DONE
-    assert not (b.other / "gone.txt").exists()
-    quarantined = quarantine_files(b)
-    assert len(quarantined) == 1
-    assert quarantined[0].read_text() == "still here"
+    _, items = decoded_plan(plan_pages)
+    assert all(item.action != SYNC_ACTION_DELETE_DESKTOP for item in items)
+    assert (b.other / "gone.txt").exists()
+    assert quarantine_files(b) == []
     states = b.engine.db.get_android_states(b.pair.id, a.manager.device_id)
-    assert states[("gone.txt", SIDE_ANDROID)].deleted_at is not None
+    android_state = states.get(("gone.txt", SIDE_ANDROID))
+    desktop_state = states.get(("gone.txt", SIDE_DESKTOP))
+    assert android_state is None or android_state.deleted_at is None
+    assert desktop_state is None or desktop_state.deleted_at is None
 
 
-def test_restore_deleted_on_android_approves_download(devices):
+def test_android_missing_from_manifest_does_not_approve_download_restore(devices):
     a, b = devices
     write_file(b.other / "gone.txt", "restore me")
     connection, pair_id = connected(a, b)
@@ -432,23 +543,11 @@ def test_restore_deleted_on_android_approves_download(devices):
         b.engine, b.pair.id, a.manager.device_id, "gone.txt", sha256_file(b.other / "gone.txt")
     )
     _, plan_pages = collect_plan(connection, pair_id, [])
-    plan_id = plan_pages[0].payload["plan_id"]
-
-    result = apply_plan(
-        connection,
-        pair_id,
-        plan_id,
-        decisions=[{"rel_path": "gone.txt", "decision": SYNC_DECISION_RESTORE}],
-    )
-    approved = result.payload["approved_items"]
-    assert len(approved) == 1
-    assert approved[0]["action"] == SYNC_ACTION_DOWNLOAD
-
-    digest = sha256_file(b.other / "gone.txt")
-    temp = a.root / "restored.txt"
-    connection.download(pair_id, "gone.txt", digest, new_transfer_id(), temp)
-    ack = ack_item(connection, pair_id, plan_id, "gone.txt", sha256=digest)
-    assert ack.payload["status"] == SYNC_PLAN_DONE
+    _, items = decoded_plan(plan_pages)
+    assert all(item.action != SYNC_ACTION_DELETE_DESKTOP for item in items)
+    assert all(item.action != SYNC_ACTION_DOWNLOAD for item in items if item.rel_path == "gone.txt")
+    assert (b.other / "gone.txt").exists()
+    assert (b.other / "gone.txt").read_text() == "restore me"
 
 
 def test_confirm_delete_on_android(devices):
@@ -480,6 +579,275 @@ def test_confirm_delete_on_android(devices):
     assert ack.payload["status"] == SYNC_PLAN_DONE
     states = b.engine.db.get_android_states(b.pair.id, a.manager.device_id)
     assert states[("gone.txt", SIDE_ANDROID)].deleted_at is not None
+
+
+def test_restore_deleted_on_desktop_approves_upload_and_updates_baseline(devices):
+    a, b = devices
+    write_file(a.other / "gone.txt", "phone copy")
+    connection, pair_id = connected(a, b)
+    seed_android_state(
+        b.engine,
+        b.pair.id,
+        a.manager.device_id,
+        "gone.txt",
+        sha256_file(a.other / "gone.txt"),
+        side=SIDE_DESKTOP,
+    )
+    _, plan_pages = collect_plan(connection, pair_id, manifest_from_folder(a.other))
+    plan_id = plan_pages[0].payload["plan_id"]
+
+    result = apply_plan(
+        connection,
+        pair_id,
+        plan_id,
+        decisions=[{"rel_path": "gone.txt", "decision": SYNC_DECISION_RESTORE}],
+    )
+    approved = result.payload["approved_items"]
+    assert len(approved) == 1
+    assert approved[0]["action"] == SYNC_ACTION_UPLOAD
+    assert approved[0]["rel_path"] == "gone.txt"
+
+    phone_hash = sha256_file(a.other / "gone.txt")
+    connection.upload(
+        pair_id, a.other / "gone.txt", "gone.txt", phone_hash, new_transfer_id()
+    )
+    ack = ack_item(connection, pair_id, plan_id, "gone.txt", sha256=phone_hash)
+    assert ack.payload["status"] == SYNC_PLAN_DONE
+    assert ack.payload["item"]["status"] == "done"
+    assert (b.other / "gone.txt").read_text() == "phone copy"
+
+    states = b.engine.db.get_android_states(b.pair.id, a.manager.device_id)
+    assert states[("gone.txt", SIDE_ANDROID)].sha256 == phone_hash
+    assert states[("gone.txt", SIDE_DESKTOP)].sha256 == phone_hash
+    assert states[("gone.txt", SIDE_ANDROID)].deleted_at is None
+    assert states[("gone.txt", SIDE_DESKTOP)].deleted_at is None
+
+    # Follow-up preview: restored file is stable, no conflict/transfer.
+    _, plan_pages2 = collect_plan(connection, pair_id, manifest_from_folder(a.other))
+    _, items2 = decoded_plan(plan_pages2)
+    assert not any(item.rel_path == "gone.txt" and item.action in (SYNC_ACTION_UPLOAD, SYNC_ACTION_DOWNLOAD, "conflict", SYNC_ACTION_DELETE_ANDROID, SYNC_ACTION_DELETE_DESKTOP) for item in items2)
+
+
+def test_skip_deleted_on_desktop_does_not_approve_or_mark_synced(devices):
+    a, b = devices
+    write_file(a.other / "gone.txt", "phone copy")
+    connection, pair_id = connected(a, b)
+    seed_android_state(
+        b.engine,
+        b.pair.id,
+        a.manager.device_id,
+        "gone.txt",
+        sha256_file(a.other / "gone.txt"),
+        side=SIDE_DESKTOP,
+    )
+    _, plan_pages = collect_plan(connection, pair_id, manifest_from_folder(a.other))
+    plan_id = plan_pages[0].payload["plan_id"]
+
+    result = apply_plan(
+        connection,
+        pair_id,
+        plan_id,
+        decisions=[{"rel_path": "gone.txt", "decision": "skip"}],
+    )
+    assert result.payload["status"] == SYNC_PLAN_DONE
+    assert result.payload["approved_items"] == []
+    assert (a.other / "gone.txt").read_text() == "phone copy"
+    assert not (b.other / "gone.txt").exists()
+
+    stored = b.engine.db.get_sync_plan(plan_id)
+    item = stored["items"][0]
+    assert item["status"] == "skipped"
+    states = b.engine.db.get_android_states(b.pair.id, a.manager.device_id)
+    # Baseline must not be rewritten as a successful deletion sync.
+    assert states[("gone.txt", SIDE_DESKTOP)].deleted_at is None
+
+
+def test_android_missing_from_manifest_does_not_require_skip_decision(devices):
+    a, b = devices
+    write_file(b.other / "gone.txt", "desktop survivor")
+    connection, pair_id = connected(a, b)
+    seed_android_state(
+        b.engine, b.pair.id, a.manager.device_id, "gone.txt", sha256_file(b.other / "gone.txt")
+    )
+    _, plan_pages = collect_plan(connection, pair_id, [])
+    _, items = decoded_plan(plan_pages)
+    assert all(item.action != SYNC_ACTION_DELETE_DESKTOP for item in items)
+    assert (b.other / "gone.txt").exists()
+    assert (b.other / "gone.txt").read_text() == "desktop survivor"
+    assert quarantine_files(b) == []
+    states = b.engine.db.get_android_states(b.pair.id, a.manager.device_id)
+    android_state = states.get(("gone.txt", SIDE_ANDROID))
+    desktop_state = states.get(("gone.txt", SIDE_DESKTOP))
+    assert android_state is None or android_state.deleted_at is None
+    assert desktop_state is None or desktop_state.deleted_at is None
+
+
+def test_failed_delete_android_ack_does_not_mark_success(devices):
+    a, b = devices
+    write_file(a.other / "gone.txt", "phone copy")
+    connection, pair_id = connected(a, b)
+    seed_android_state(
+        b.engine,
+        b.pair.id,
+        a.manager.device_id,
+        "gone.txt",
+        sha256_file(a.other / "gone.txt"),
+        side=SIDE_DESKTOP,
+    )
+    _, plan_pages = collect_plan(connection, pair_id, manifest_from_folder(a.other))
+    plan_id = plan_pages[0].payload["plan_id"]
+
+    result = apply_plan(
+        connection,
+        pair_id,
+        plan_id,
+        decisions=[{"rel_path": "gone.txt", "decision": SYNC_DECISION_CONFIRM_DELETE}],
+    )
+    assert result.payload["approved_items"][0]["action"] == SYNC_ACTION_DELETE_ANDROID
+
+    ack = ack_item(
+        connection,
+        pair_id,
+        plan_id,
+        "gone.txt",
+        status="failed",
+        detail="simulated android delete failure",
+    )
+    # Terminal status is not the same as item success.
+    assert ack.payload["remaining"] == 0
+    assert ack.payload["item"]["status"] == "failed"
+    assert ack.payload["item"]["rel_path"] == "gone.txt"
+
+    stored = b.engine.db.get_sync_plan(plan_id)
+    statuses = {item["rel_path"]: item["status"] for item in stored["items"]}
+    assert statuses["gone.txt"] == "failed"
+    assert not all(status == "done" for status in statuses.values())
+
+    states = b.engine.db.get_android_states(b.pair.id, a.manager.device_id)
+    android_state = states.get(("gone.txt", SIDE_ANDROID))
+    desktop_state = states.get(("gone.txt", SIDE_DESKTOP))
+    assert android_state is None or android_state.deleted_at is None
+    assert desktop_state is None or desktop_state.deleted_at is None
+
+
+def test_ack_delete_android_rejected_when_desktop_copy_reappears(devices):
+    a, b = devices
+    write_file(a.other / "gone.txt", "phone copy")
+    connection, pair_id = connected(a, b)
+    seed_android_state(
+        b.engine,
+        b.pair.id,
+        a.manager.device_id,
+        "gone.txt",
+        sha256_file(a.other / "gone.txt"),
+        side=SIDE_DESKTOP,
+    )
+    _, plan_pages = collect_plan(connection, pair_id, manifest_from_folder(a.other))
+    plan_id = plan_pages[0].payload["plan_id"]
+
+    result = apply_plan(
+        connection,
+        pair_id,
+        plan_id,
+        decisions=[{"rel_path": "gone.txt", "decision": SYNC_DECISION_CONFIRM_DELETE}],
+    )
+    approved = result.payload["approved_items"]
+    assert len(approved) == 1
+    assert approved[0]["action"] == SYNC_ACTION_DELETE_ANDROID
+    assert approved[0]["status"] == "approved"
+
+    # Desktop copy reappears before ACK; late ok ACK must not mark deletion successful.
+    write_file(b.other / "gone.txt", "reappeared before ack")
+    reappeared_hash = sha256_file(b.other / "gone.txt")
+
+    with pytest.raises(PeerError, match="desktop copy appeared; request a new preview"):
+        ack_item(connection, pair_id, plan_id, "gone.txt", status="ok")
+
+    # Recreated desktop file must remain present and unchanged.
+    assert (b.other / "gone.txt").exists()
+    assert (b.other / "gone.txt").read_text() == "reappeared before ack"
+    assert sha256_file(b.other / "gone.txt") == reappeared_hash
+
+    stored = b.engine.db.get_sync_plan(plan_id)
+    item = stored["items"][0]
+    assert item["status"] == "approved"
+    assert item["status"] != "done"
+    assert stored["status"] == SYNC_PLAN_APPLYING
+
+    states = b.engine.db.get_android_states(b.pair.id, a.manager.device_id)
+    android_state = states.get(("gone.txt", SIDE_ANDROID))
+    desktop_state = states.get(("gone.txt", SIDE_DESKTOP))
+    assert android_state is None or android_state.deleted_at is None
+    assert desktop_state is None or desktop_state.deleted_at is None
+
+
+def test_followup_preview_after_confirmed_deletions_both_directions(devices):
+    # Android missing from manifest: fail closed (no DELETE_DESKTOP), desktop survivor preserved.
+    a, b = devices
+    write_file(b.other / "desk-gone.txt", "desktop copy")
+    connection, pair_id = connected(a, b)
+    seed_android_state(
+        b.engine,
+        b.pair.id,
+        a.manager.device_id,
+        "desk-gone.txt",
+        sha256_file(b.other / "desk-gone.txt"),
+        side=SIDE_ANDROID,
+    )
+    _, plan_pages = collect_plan(connection, pair_id, [])
+    _, items = decoded_plan(plan_pages)
+    assert not any(item.rel_path == "desk-gone.txt" and item.action == SYNC_ACTION_DELETE_DESKTOP for item in items)
+    assert (b.other / "desk-gone.txt").exists()
+    # Follow-up still must not produce a desktop deletion action.
+    _, plan_pages2 = collect_plan(connection, pair_id, [])
+    _, items2 = decoded_plan(plan_pages2)
+    assert not any(item.rel_path == "desk-gone.txt" and item.action in (SYNC_ACTION_UPLOAD, SYNC_ACTION_DOWNLOAD, "conflict", SYNC_ACTION_DELETE_ANDROID, SYNC_ACTION_DELETE_DESKTOP) for item in items2)
+
+    # Desktop-originated deletion confirmed (desktop deleted file; android had copy) remains intact.
+    write_file(a.other / "phone-gone.txt", "phone copy")
+    seed_android_state(
+        b.engine,
+        b.pair.id,
+        a.manager.device_id,
+        "phone-gone.txt",
+        sha256_file(a.other / "phone-gone.txt"),
+        side=SIDE_DESKTOP,
+    )
+    _, plan_pages3 = collect_plan(connection, pair_id, manifest_from_folder(a.other))
+    plan_id3 = plan_pages3[0].payload["plan_id"]
+    result3 = apply_plan(
+        connection,
+        pair_id,
+        plan_id3,
+        decisions=[{"rel_path": "phone-gone.txt", "decision": SYNC_DECISION_CONFIRM_DELETE}],
+    )
+    assert result3.payload["approved_items"][0]["action"] == SYNC_ACTION_DELETE_ANDROID
+    ack = ack_item(connection, pair_id, plan_id3, "phone-gone.txt")
+    assert ack.payload["item"]["status"] == "done"
+    # Simulate android actually deleting the local file before next manifest.
+    (a.other / "phone-gone.txt").unlink()
+    _, plan_pages4 = collect_plan(connection, pair_id, manifest_from_folder(a.other))
+    _, items4 = decoded_plan(plan_pages4)
+    assert not any(item.rel_path == "phone-gone.txt" and item.action in (SYNC_ACTION_UPLOAD, SYNC_ACTION_DOWNLOAD, "conflict", SYNC_ACTION_DELETE_ANDROID, SYNC_ACTION_DELETE_DESKTOP) for item in items4)
+
+
+def test_android_missing_from_manifest_followup_stays_fail_closed(devices):
+    a, b = devices
+    write_file(b.other / "gone.txt", "restore me")
+    connection, pair_id = connected(a, b)
+    seed_android_state(
+        b.engine, b.pair.id, a.manager.device_id, "gone.txt", sha256_file(b.other / "gone.txt")
+    )
+    _, plan_pages = collect_plan(connection, pair_id, [])
+    _, items = decoded_plan(plan_pages)
+    assert all(item.action != SYNC_ACTION_DELETE_DESKTOP for item in items)
+    assert (b.other / "gone.txt").exists()
+
+    # Fresh follow-up preview: still no desktop deletion action.
+    _, plan_pages2 = collect_plan(connection, pair_id, [])
+    _, items2 = decoded_plan(plan_pages2)
+    assert not any(item.rel_path == "gone.txt" and item.action in (SYNC_ACTION_UPLOAD, SYNC_ACTION_DOWNLOAD, "conflict", SYNC_ACTION_DELETE_ANDROID, SYNC_ACTION_DELETE_DESKTOP) for item in items2)
+    assert (b.other / "gone.txt").read_text() == "restore me"
 
 
 def test_conflict_keep_android_quarantines_and_approves_upload(devices):
@@ -544,9 +912,103 @@ def test_conflict_keep_both_moves_desktop_copy(devices):
         decisions=[{"rel_path": "file.txt", "decision": SYNC_DECISION_KEEP_BOTH}],
     )
     approved = result.payload["approved_items"]
-    assert approved[0]["action"] == SYNC_ACTION_UPLOAD
+    assert len(approved) == 2
+    actions = {(item["rel_path"], item["action"]) for item in approved}
+    assert ("file.txt", SYNC_ACTION_UPLOAD) in actions
+    assert ("file (desktop copy).txt", SYNC_ACTION_DOWNLOAD) in actions
+    # Desktop keeps its original version under the generated variant name.
     assert not (b.other / "file.txt").exists()
     assert (b.other / "file (desktop copy).txt").read_text() == "desktop version"
+
+    # Simulate the Android upload completing (Android version becomes the original path).
+    write_file(b.other / "file.txt", "phone version")
+    upload_ack = ack_item(
+        connection,
+        pair_id,
+        plan_id,
+        "file.txt",
+        status="ok",
+        sha256=sha256_file(b.other / "file.txt"),
+    )
+    assert upload_ack.payload["status"] != SYNC_PLAN_DONE
+    assert upload_ack.payload["remaining"] == 1
+
+    download_ack = ack_item(
+        connection,
+        pair_id,
+        plan_id,
+        "file (desktop copy).txt",
+        status="ok",
+        sha256=sha256_file(b.other / "file (desktop copy).txt"),
+    )
+    assert download_ack.payload["status"] == SYNC_PLAN_DONE
+    assert download_ack.payload["remaining"] == 0
+
+    # Both copies are stable and no conflict remains on a follow-up preview.
+    # Simulate the Android side having received the downloaded desktop copy.
+    write_file(a.other / "file (desktop copy).txt", "desktop version")
+    assert (b.other / "file.txt").read_text() == "phone version"
+    assert (b.other / "file (desktop copy).txt").read_text() == "desktop version"
+    _, plan_pages2 = collect_plan(connection, pair_id, manifest_from_folder(a.other))
+    _, items2 = decoded_plan(plan_pages2)
+    actions2 = {(item.rel_path, item.action) for item in items2}
+    # The original conflict is resolved; the variant is now a known identical baseline.
+    assert not any(action == "conflict" for _, action in actions2)
+    assert not b.engine.get_conflicts()
+
+
+def test_conflict_keep_both_failed_download_does_not_complete_successfully(devices):
+    a, b = devices
+    write_file(a.other / "file.txt", "phone version")
+    write_file(b.other / "file.txt", "desktop version")
+    connection, pair_id = connected(a, b)
+    _, plan_pages = collect_plan(connection, pair_id, manifest_from_folder(a.other))
+    plan_id = plan_pages[0].payload["plan_id"]
+
+    result = apply_plan(
+        connection,
+        pair_id,
+        plan_id,
+        decisions=[{"rel_path": "file.txt", "decision": SYNC_DECISION_KEEP_BOTH}],
+    )
+    approved = result.payload["approved_items"]
+    assert {(item["rel_path"], item["action"]) for item in approved} == {
+        ("file.txt", SYNC_ACTION_UPLOAD),
+        ("file (desktop copy).txt", SYNC_ACTION_DOWNLOAD),
+    }
+
+    # Upload original Android version succeeds.
+    write_file(b.other / "file.txt", "phone version")
+    upload_ack = ack_item(
+        connection,
+        pair_id,
+        plan_id,
+        "file.txt",
+        status="ok",
+        sha256=sha256_file(b.other / "file.txt"),
+    )
+    assert upload_ack.payload["remaining"] == 1
+
+    # Download of preserved desktop copy fails.
+    failed_ack = ack_item(
+        connection,
+        pair_id,
+        plan_id,
+        "file (desktop copy).txt",
+        status="failed",
+        detail="simulated download failure",
+    )
+    assert failed_ack.payload["remaining"] == 0
+    # The failed item must not be reported as a successful completion.
+    assert failed_ack.payload["item"]["status"] == "failed"
+    assert failed_ack.payload["item"]["rel_path"] == "file (desktop copy).txt"
+    # The overall plan is terminal but not a clean all-success result.
+    plan = b.engine.db.get_sync_plan(plan_id)
+    statuses = {item["rel_path"]: item["status"] for item in plan["items"]}
+    assert statuses["file.txt"] == "done"
+    assert statuses["file (desktop copy).txt"] == "failed"
+    assert "failed" in statuses.values()
+    assert not all(status == "done" for status in statuses.values())
 
 
 def test_conflict_requires_explicit_decision(devices):
@@ -642,3 +1104,28 @@ def test_item_cannot_be_acknowledged_twice(devices):
 
     with pytest.raises(PeerError, match="not awaiting"):
         ack_item(connection, pair_id, plan_id, "phone.txt", sha256=phone_hash)
+
+
+def test_android_missing_from_manifest_followup_preview_never_shows_desktop_delete(devices):
+    a, b = devices
+    write_file(b.other / "gone.txt", "desktop survivor")
+    connection, pair_id = connected(a, b)
+    seed_android_state(
+        b.engine, b.pair.id, a.manager.device_id, "gone.txt", sha256_file(b.other / "gone.txt")
+    )
+    _, plan_pages = collect_plan(connection, pair_id, [])
+    _, items = decoded_plan(plan_pages)
+    assert not any(item.action == SYNC_ACTION_DELETE_DESKTOP for item in items)
+    assert (b.other / "gone.txt").exists()
+
+    # Fresh follow-up preview remains fail-closed.
+    _, plan_pages2 = collect_plan(connection, pair_id, [])
+    _, items2 = decoded_plan(plan_pages2)
+    assert not any(item.rel_path == "gone.txt" and item.action == SYNC_ACTION_DELETE_DESKTOP for item in items2)
+    assert (b.other / "gone.txt").read_text() == "desktop survivor"
+    assert quarantine_files(b) == []
+    states = b.engine.db.get_android_states(b.pair.id, a.manager.device_id)
+    android_state = states.get(("gone.txt", SIDE_ANDROID))
+    desktop_state = states.get(("gone.txt", SIDE_DESKTOP))
+    assert android_state is None or android_state.deleted_at is None
+    assert desktop_state is None or desktop_state.deleted_at is None

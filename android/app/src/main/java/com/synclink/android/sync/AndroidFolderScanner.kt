@@ -51,7 +51,8 @@ class AndroidFolderScanner(
                 throw SyncScanException("The folder has too many subfolders to scan safely.")
             }
             for (entry in source.list(uri)) {
-                val name = entry.name ?: continue
+                val name = entry.name
+                    ?: throw SyncScanException("A folder item could not be identified. Rescan after fixing folder access.")
                 if (SyncPathRules.isInternalName(name)) continue
                 val relPath = SyncPathRules.childPath(directory, name)
                 if (!SyncPathRules.isPortableRelativePath(relPath)) {

@@ -166,6 +166,7 @@ class TransferService(
             sizeBytes = file.sizeBytes,
             expectedSha256 = file.sha256,
             destinationFolderUri = parent.uri.toString(),
+            destinationTreeUri = folder.treeUri,
             destinationFolderName = folder.displayName,
             replaceConfirmed = true,
             state = TransferState.QUEUED
@@ -280,6 +281,7 @@ class TransferService(
             sizeBytes = file.sizeBytes,
             expectedSha256 = file.sha256,
             destinationFolderUri = destination.treeUri,
+            destinationTreeUri = destination.treeUri,
             destinationFolderName = destination.displayName,
             replaceConfirmed = replaceConfirmed,
             state = TransferState.QUEUED
@@ -506,17 +508,20 @@ class TransferService(
             return
         }
         val folderUri = initial.destinationFolderUri
-        if (folderUri.isNullOrBlank()) {
+        val treeUri = initial.destinationTreeUri
+            ?: AndroidTransferFiles.grantedTreeUriFor(appContext, initial.destinationFolderUri.orEmpty())
+            ?: initial.destinationFolderUri
+        if (folderUri.isNullOrBlank() || treeUri.isNullOrBlank()) {
             updateRecord(initial.id) { it.withState(TransferState.FAILED, "Choose a download folder first.") }
             return
         }
         try {
             updateRecord(initial.id) { it.withState(TransferState.CONNECTING) }
-            if (!AndroidTransferFiles.isFolderWritable(appContext, folderUri)) {
+            if (!AndroidTransferFiles.hasPersistedReadWrite(appContext, treeUri)) {
                 updateRecord(initial.id) {
                     it.withState(
                         TransferState.FAILED,
-                        "Destination folder is not writable. Remove and re-add the folder to grant write access."
+                        "Destination folder access is missing. Remove and re-add the folder to grant read and write access."
                     )
                 }
                 return
@@ -527,8 +532,22 @@ class TransferService(
                 return
             }
             val current = synchronized(lock) { recordsList.firstOrNull { it.id == initial.id } } ?: initial
+            val parentRel = current.relPath.substringBeforeLast('/', "")
+            val targetFolder = try {
+                AndroidTransferFiles.ensureDirectory(appContext, treeUri, parentRel)
+            } catch (e: SecurityException) {
+                updateRecord(initial.id) {
+                    it.withState(TransferState.FAILED, e.message ?: "Destination folder access is missing.")
+                }
+                return
+            } catch (e: Exception) {
+                updateRecord(initial.id) {
+                    it.withState(TransferState.FAILED, "Destination folder is unavailable: ${e.message ?: "unknown error"}")
+                }
+                return
+            }
             if (!current.replaceConfirmed &&
-                AndroidTransferFiles.childExists(appContext, folderUri, destName)
+                AndroidTransferFiles.childExistsIn(targetFolder, destName)
             ) {
                 updateRecord(initial.id) {
                     it.withState(
@@ -541,17 +560,27 @@ class TransferService(
 
             var tempDocument = current.tempUri?.let { AndroidTransferFiles.documentFromUri(appContext, it) }
             var offset = AndroidTransferFiles.documentLength(tempDocument)
-            if (tempDocument == null || offset < 0L || offset > current.sizeBytes) {
-                tempDocument = AndroidTransferFiles.createOrFindTempFile(appContext, folderUri, current.id)
-                offset = AndroidTransferFiles.documentLength(tempDocument).coerceIn(0L, current.sizeBytes)
+            val resolvedTemp: androidx.documentfile.provider.DocumentFile = if (tempDocument == null || offset < 0L || offset > current.sizeBytes) {
+                val created = try {
+                    AndroidTransferFiles.createOrFindTempIn(targetFolder, current.id)
+                } catch (e: Exception) {
+                    updateRecord(initial.id) {
+                        it.withState(TransferState.FAILED, "Could not create a temporary file in the destination folder: ${e.message ?: "provider error"}")
+                    }
+                    return
+                }
+                offset = AndroidTransferFiles.documentLength(created).coerceIn(0L, current.sizeBytes)
+                created
+            } else {
+                tempDocument
             }
-            val tempUri = tempDocument.uri.toString()
+            val tempUri = resolvedTemp.uri.toString()
             updateRecord(initial.id) {
                 it.copy(tempUri = tempUri, transferredBytes = offset, updatedAt = System.currentTimeMillis())
             }
 
             val digest: String
-            val output = AndroidTransferFiles.openForWrite(appContext, tempDocument, append = offset > 0L)
+            val output = AndroidTransferFiles.openForWrite(appContext, resolvedTemp, append = offset > 0L)
             try {
                 digest = peer.downloadStream(
                     pairId = current.pairId,
@@ -599,7 +628,7 @@ class TransferService(
                 return
             }
 
-            if (!AndroidTransferFiles.publishDownload(appContext, tempUri, folderUri, destName, current.replaceConfirmed)) {
+            if (!AndroidTransferFiles.publishDownloadIn(appContext, tempUri, targetFolder, destName, current.replaceConfirmed)) {
                 updateRecord(initial.id) {
                     it.withState(TransferState.FAILED, "Could not save the completed file in the chosen folder.")
                 }

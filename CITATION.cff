@@ -6,7 +6,7 @@ abstract: >-
   SyncLink transfers files between Android and desktop devices over the
   local network using an encrypted, authenticated connection. No cloud
   storage or internet connection is required.
-version: 0.6.0
+version: 0.6.1
 license: MIT
 repository-code: https://github.com/NSFW7/SyncLink
 url: https://github.com/NSFW7/SyncLink

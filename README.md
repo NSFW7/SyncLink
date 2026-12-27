@@ -203,20 +203,14 @@ discovery (desktop-to-desktop only) is often blocked on hotspots. See
 ./gradlew :app:lintDebug   # optional; requires network on first run
 ```
 
-Current verification: **145 Python tests pass** (macOS, and Ubuntu in CI) and
-**60 Android JVM tests pass**, the debug APK builds, and `lintDebug` reports
-**0 errors / 24 warnings**. Both GitHub Actions jobs are green. Stage 5 was
-verified manually on a Samsung Galaxy S7 (Android 8.0) against the desktop over
-a phone hotspot, including uploads, downloads, cancellation, and
-disconnect/resume with SHA-256 comparison. The project owner reports successful
-physical-device testing of Stage 6 synchronization; device details are not
-published yet. See [docs/testing.md](docs/testing.md).
+Current local verification (v0.6.1 prep run): full Python suite **156 passed, 2 failed** (`.venv/bin/python -m pytest -q`) — the 2 failures are known environment-sensitive local-network discovery checks (`tests/test_hardening.py::test_real_interface_discovery`, `tests/test_network.py::test_discovery_detects_device`), not sync/transfer regressions. Android Gradle **`:app:testDebugUnitTest :app:assembleDebug :app:assembleRelease` BUILD SUCCESSFUL** (JDK 17). Stage 5 physical-device transfer behavior was previously verified on Samsung SM-G930V (Android 8.0); Stage 6 sync was previously owner-reported. No new end-to-end pairing/transfer/sync smoke test was claimed in this session beyond build/install checks. See [docs/testing.md](docs/testing.md).
 
 ## Limitations
 
 - **No unattended synchronization.** Phone sync is preview-then-apply: a
   `sync_invite` only hints that a folder changed, and nothing is applied
   without the user confirming the plan. There is no background service yet.
+- **Android-originated deletion propagation is disabled (fail-closed).** If an Android file is missing from a SAF listing/manifest, SyncLink does not treat that absence as proof of deletion and will not delete the desktop copy. Desktop-originated deletions still require explicit confirmation.
 - **Manual transfers flatten paths:** one-off downloads are saved by basename
   into the chosen Android folder. Synchronization preserves the folder
   structure.

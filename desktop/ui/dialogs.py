@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -30,8 +31,28 @@ class AddFolderDialog(QDialog):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Add folder pair")
-        self.setMinimumWidth(520)
-        layout = QFormLayout(self)
+        self.setMinimumWidth(560)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(14)
+
+        title = QLabel("Add a folder pair")
+        title.setObjectName("title")
+        subtitle = QLabel(
+            "Choose two local folders to keep in sync. SyncLink stores only metadata for the pair; your files stay where they are."
+        )
+        subtitle.setObjectName("subtitle")
+        subtitle.setWordWrap(True)
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
+
+        form_card = QFrame()
+        form_card.setObjectName("card")
+        form = QFormLayout(form_card)
+        form.setContentsMargins(16, 16, 16, 16)
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(12)
+
         self.name = QLineEdit(self)
         self.name.setPlaceholderText("e.g. Work documents")
         self.laptop = QLineEdit(self)
@@ -39,23 +60,26 @@ class AddFolderDialog(QDialog):
         self.other = QLineEdit(self)
         self.other.setPlaceholderText("Other device folder (simulated locally)")
 
-        layout.addRow("Name", self.name)
-        layout.addRow("Laptop folder", self._with_browse(self.laptop, "Laptop folder"))
-        layout.addRow("Other device folder", self._with_browse(self.other, "Other device folder"))
+        form.addRow("Name", self.name)
+        form.addRow("Laptop folder", self._with_browse(self.laptop, "Laptop folder"))
+        form.addRow("Other device folder", self._with_browse(self.other, "Other device folder"))
+        layout.addWidget(form_card)
+
         note = QLabel(
-            "For this milestone both folders are local directories. Files are never "
-            "deleted from either folder when a pair is removed."
+            "For this milestone both folders are local directories. Removing a pair later never deletes files on disk."
         )
         note.setWordWrap(True)
-        layout.addRow(note)
+        note.setObjectName("subtitle")
+        layout.addWidget(note)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
-        layout.addRow(buttons)
+        layout.addWidget(buttons)
 
     def _with_browse(self, field: QLineEdit, title: str) -> QHBoxLayout:
         row = QHBoxLayout()
+        row.setSpacing(8)
         row.addWidget(field)
         browse = QPushButton("Browse…", self)
         browse.clicked.connect(lambda: self._browse(field, title))
@@ -87,54 +111,95 @@ class ConflictDialog(QDialog):
         self.action: str | None = None
         self.new_path: str | None = None
         self.setWindowTitle("Resolve file conflict")
-        self.setMinimumWidth(600)
+        self.setMinimumWidth(680)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(f"<b>File:</b> {conflict.rel_path}"))
-        layout.addWidget(QLabel(f"<b>Detected:</b> {conflict.created_at}"))
-        layout.addWidget(
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(14)
+
+        title = QLabel("Resolve file conflict")
+        title.setObjectName("title")
+        summary = QLabel(
+            "Both versions changed. Choose which version to keep. Your choice is applied safely and recorded in history."
+        )
+        summary.setObjectName("subtitle")
+        summary.setWordWrap(True)
+        layout.addWidget(title)
+        layout.addWidget(summary)
+
+        meta = QFrame()
+        meta.setObjectName("card")
+        meta_layout = QVBoxLayout(meta)
+        meta_layout.setContentsMargins(14, 12, 14, 12)
+        meta_layout.setSpacing(4)
+        meta_layout.addWidget(QLabel(f"<b>File:</b> {conflict.rel_path}"))
+        meta_layout.addWidget(QLabel(f"<b>Detected:</b> {conflict.created_at}"))
+        meta_layout.addWidget(
             QLabel(f"<b>Common ancestor SHA-256:</b> {conflict.ancestor_hash or 'unknown'}")
         )
-        layout.addWidget(self._side_box("Laptop version", conflict.laptop))
-        layout.addWidget(self._side_box("Other Device version", conflict.other))
+        layout.addWidget(meta)
+
+        versions = QHBoxLayout()
+        versions.setSpacing(12)
+        versions.addWidget(self._side_card("Laptop version", conflict.laptop))
+        versions.addWidget(self._side_card("Other Device version", conflict.other))
+        layout.addLayout(versions)
 
         rename_row = QHBoxLayout()
+        rename_row.setSpacing(10)
         rename_row.addWidget(QLabel("Rename source:"))
         self.rename_source = QComboBox(self)
         self.rename_source.addItem("Laptop version", DEVICE_LAPTOP)
         self.rename_source.addItem("Other Device version", DEVICE_OTHER)
         rename_row.addWidget(self.rename_source)
+        rename_row.addStretch(1)
         layout.addLayout(rename_row)
 
         buttons = QHBoxLayout()
-        for label, action in (
-            ("Keep Laptop Version", "keep_laptop"),
-            ("Keep Other Device Version", "keep_other"),
-            ("Keep Both Files", "keep_both"),
-            ("Rename manually…", "rename"),
+        buttons.setSpacing(8)
+        for label, action, primary in (
+            ("Keep Laptop Version", "keep_laptop", False),
+            ("Keep Other Device Version", "keep_other", False),
+            ("Keep Both Files", "keep_both", True),
+            ("Rename manually…", "rename", False),
         ):
             button = QPushButton(label, self)
+            if primary:
+                button.setObjectName("primary")
             button.clicked.connect(lambda checked=False, a=action: self._choose(a))
             buttons.addWidget(button)
         layout.addLayout(buttons)
+
         cancel = QPushButton("Ask again later", self)
         cancel.clicked.connect(self.reject)
         layout.addWidget(cancel)
 
     @staticmethod
-    def _side_box(title: str, snapshot) -> QLabel:
+    def _side_card(title: str, snapshot) -> QFrame:
+        card = QFrame()
+        card.setObjectName("card")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(14, 12, 14, 12)
+        card_layout.setSpacing(6)
+        heading = QLabel(title)
+        heading.setObjectName("cardTitle")
+        card_layout.addWidget(heading)
         if not snapshot.exists:
-            text = f"<b>{title}</b><br>Missing on this device"
+            body = QLabel("Missing on this device")
+            body.setWordWrap(True)
+            card_layout.addWidget(body)
         else:
-            text = (
-                f"<b>{title}</b><br>"
-                f"Date: {snapshot.modified_at}<br>"
-                f"Size: {snapshot.size} bytes<br>"
-                f"Version: {snapshot.version}<br>"
-                f"SHA-256: {snapshot.sha256}"
-            )
-        label = QLabel(text)
-        label.setWordWrap(True)
-        return label
+            for label, value in (
+                ("Date", snapshot.modified_at),
+                ("Size", f"{snapshot.size} bytes"),
+                ("Version", str(snapshot.version)),
+                ("SHA-256", str(snapshot.sha256)),
+            ):
+                row = QLabel(f"<b>{label}:</b> {value}")
+                row.setWordWrap(True)
+                row.setTextInteractionFlags(row.textInteractionFlags())
+                card_layout.addWidget(row)
+        card_layout.addStretch(1)
+        return card
 
     def _choose(self, action: str) -> None:
         if action == "rename":
@@ -168,34 +233,66 @@ class DeletionDialog(QDialog):
         self.conflict = conflict
         self.confirmed: bool | None = None
         self.setWindowTitle("Deletion needs confirmation")
-        self.setMinimumWidth(540)
+        self.setMinimumWidth(580)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(f"<b>File:</b> {conflict.rel_path}"))
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(14)
+
+        title = QLabel("Deletion needs confirmation")
+        title.setObjectName("title")
+        subtitle = QLabel(
+            "A file was deleted on one side but still exists on the other. SyncLink will not delete anything without your choice."
+        )
+        subtitle.setObjectName("subtitle")
+        subtitle.setWordWrap(True)
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
+
+        details_card = QFrame()
+        details_card.setObjectName("card")
+        details_layout = QVBoxLayout(details_card)
+        details_layout.setContentsMargins(14, 12, 14, 12)
+        details_layout.setSpacing(6)
+        details_layout.addWidget(QLabel(f"<b>File:</b> {conflict.rel_path}"))
         deleted = conflict.source_device
         details = conflict.details or {}
-        layout.addWidget(
+        details_layout.addWidget(
             QLabel(
-                f"Deleted on: <b>{deleted}</b><br>"
-                f"Deleted at: {details.get('deleted_at', conflict.created_at)}<br>"
-                f"Recorded SHA-256: {details.get('deleted_hash', 'unknown')}"
+                f"<b>Deleted on:</b> {deleted}<br>"
+                f"<b>Deleted at:</b> {details.get('deleted_at', conflict.created_at)}<br>"
+                f"<b>Recorded SHA-256:</b> {details.get('deleted_hash', 'unknown')}"
             )
         )
+        layout.addWidget(details_card)
+
         survivor = conflict.laptop if conflict.laptop.exists else conflict.other
+        survivor_card = QFrame()
+        survivor_card.setObjectName("card")
+        survivor_layout = QVBoxLayout(survivor_card)
+        survivor_layout.setContentsMargins(14, 12, 14, 12)
+        survivor_layout.setSpacing(6)
+        survivor_title = QLabel("SURVIVING COPY")
+        survivor_title.setObjectName("cardTitle")
+        survivor_layout.addWidget(survivor_title)
         if survivor.exists:
-            layout.addWidget(
+            survivor_layout.addWidget(
                 QLabel(
-                    f"Surviving copy: {survivor.device}<br>"
-                    f"Date: {survivor.modified_at}<br>"
-                    f"Size: {survivor.size} bytes<br>"
-                    f"SHA-256: {survivor.sha256}<br>"
-                    "The surviving copy has NOT been deleted."
+                    f"<b>Location:</b> {survivor.device}<br>"
+                    f"<b>Date:</b> {survivor.modified_at}<br>"
+                    f"<b>Size:</b> {survivor.size} bytes<br>"
+                    f"<b>SHA-256:</b> {survivor.sha256}"
                 )
             )
+            survivor_layout.addWidget(QLabel("The surviving copy has NOT been deleted."))
         else:
-            layout.addWidget(QLabel("No surviving copy exists; nothing will be deleted."))
+            survivor_layout.addWidget(QLabel("No surviving copy exists; nothing will be deleted."))
+        layout.addWidget(survivor_card)
+
         confirm = QPushButton("Delete the other copy (move to quarantine)", self)
+        confirm.setObjectName("danger")
         confirm.clicked.connect(lambda: self._answer(True))
         keep = QPushButton("Keep it — restore the deleted copy", self)
+        keep.setObjectName("primary")
         keep.clicked.connect(lambda: self._answer(False))
         later = QPushButton("Ask again later", self)
         later.clicked.connect(self.reject)

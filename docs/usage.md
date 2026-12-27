@@ -94,18 +94,20 @@ two-way sync.
    sends the manifest to the desktop.
 3. The **Sync preview** shows what would happen: files to send, files to
    receive, deletions, conflicts and skipped entries. Nothing has changed yet.
-4. Tap **Apply** to approve the plain transfers and baseline updates, or
-   **Resolve…** first:
-   - conflict: *keep phone*, *keep desktop*, *keep both* or *skip*;
-   - deletion: *confirm delete*, *restore* or *skip*.
+4. Tap **Apply** to approve transfers/baseline updates, or **Resolve…** first:
+   - transfer: *Apply* or *Skip*;
+   - conflict: *Keep phone copy*, *Keep desktop copy*, *Keep both*, or *Skip*;
+   - deletion: *Confirm delete*, *Restore*, or *Skip*.
 5. Transfers run one at a time through the existing verified upload/download
    paths and appear in the Transfers card. Each finished item is acknowledged
    to the desktop, which only then records the new common version.
 
-Deletions are never silent: a deleted file is quarantined on the desktop
-(`.synclink/quarantine`), 20 or more proposed deletions block the plan, and a
-file that changed after the preview is marked stale instead of overwritten.
-Desktop subfolders are recreated on the phone during sync.
+Safety notes:
+- Deletions are never silent. Desktop-originated deletions require explicit confirmation.
+- Android-side absence is fail-closed: a missing SAF listing/manifest entry is **not** treated as proof of deletion and does not delete desktop files.
+- Android-originated deletion propagation is deferred (not enabled in v0.6.1).
+- 20 or more proposed deletions block the plan, and a file that changed after the preview is marked stale instead of overwritten.
+- Desktop subfolders are recreated on the phone during sync.
 
 If the desktop folder changes while you are connected, it may send a hint to
 the phone; run **Sync Now** to see the new preview. There is no background

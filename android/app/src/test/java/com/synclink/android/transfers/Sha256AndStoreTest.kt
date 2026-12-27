@@ -60,7 +60,8 @@ class Sha256AndStoreTest {
                 sizeBytes = 99L,
                 transferredBytes = 99L,
                 expectedSha256 = "b".repeat(64),
-                destinationFolderUri = "content://tree/demo",
+                destinationFolderUri = "content://tree/demo/document/demo%2FDCIM",
+                destinationTreeUri = "content://tree/demo",
                 destinationFolderName = "Demo",
                 tempUri = null,
                 replaceConfirmed = true,
@@ -79,5 +80,14 @@ class Sha256AndStoreTest {
         assertTrue(TransferRecordJson.decode("").isEmpty())
         assertTrue(TransferRecordJson.decode("not json").isEmpty())
         assertTrue(TransferRecordJson.decode("[]").isEmpty())
+    }
+
+    @Test
+    fun recordJsonBackwardCompatWithoutDestinationTreeUri() {
+        val json = """[{"id":"x","direction":"DOWNLOAD","fileName":"a.txt","pairId":"p","relPath":"a.txt","sizeBytes":1,"transferredBytes":0,"expectedSha256":"","destinationFolderUri":"content://tree/demo","destinationFolderName":"Demo","state":"FAILED","createdAt":1,"updatedAt":2}]"""
+        val records = TransferRecordJson.decode(json)
+        assertEquals(1, records.size)
+        assertEquals("content://tree/demo", records[0].destinationFolderUri)
+        assertEquals(null, records[0].destinationTreeUri)
     }
 }

@@ -80,6 +80,8 @@ class AndroidSyncEngineTest {
 
     private class FakeRunner(private val uploadOk: Boolean = true) : SyncTransferRunner {
         val uploads = mutableListOf<String>()
+        val downloads = mutableListOf<String>()
+        val deletes = mutableListOf<String>()
 
         override suspend fun upload(
             pairId: String,
@@ -102,9 +104,15 @@ class AndroidSyncEngineTest {
             relPath: String,
             sha256: String,
             sizeBytes: Long
-        ): TransferOutcome = TransferOutcome(true, sha256)
+        ): TransferOutcome {
+            downloads += relPath
+            return TransferOutcome(true, sha256)
+        }
 
-        override suspend fun delete(folder: FolderRecord, relPath: String): Boolean = true
+        override suspend fun delete(folder: FolderRecord, relPath: String): Boolean {
+            deletes += relPath
+            return true
+        }
     }
 
     private fun manifest(count: Int): List<ManifestFile> = (0 until count).map {
@@ -153,7 +161,7 @@ class AndroidSyncEngineTest {
         val engine = AndroidSyncEngine(transport, runner)
         val preview = engine.requestPreview("pair-1", "Shared", folder, emptyList())
 
-        val outcome = engine.apply(preview, emptyMap())
+        val outcome = engine.apply(preview, mapOf("a.txt" to SyncDecisions.APPLY))
 
         assertEquals(listOf("a.txt"), runner.uploads)
         assertEquals(listOf(Triple("a.txt", "ok", "a".repeat(64))), transport.acks)
@@ -161,6 +169,9 @@ class AndroidSyncEngineTest {
         val decisions = transport.decisions.single()
         assertTrue(
             decisions.any { it["rel_path"] == "c.txt" && it["decision"] == "skip" }
+        )
+        assertTrue(
+            decisions.any { it["rel_path"] == "a.txt" && it["decision"] == "apply" }
         )
     }
 
@@ -176,9 +187,104 @@ class AndroidSyncEngineTest {
         val engine = AndroidSyncEngine(transport, FakeRunner(uploadOk = false))
         val preview = engine.requestPreview("pair-1", "Shared", folder, emptyList())
 
-        val outcome = engine.apply(preview, emptyMap())
+        val outcome = engine.apply(preview, mapOf("a.txt" to SyncDecisions.APPLY))
 
         assertEquals(listOf("a.txt"), outcome.failedItems)
         assertEquals("failed", transport.acks.single().second)
+    }
+
+    @Test
+    fun unresolvedDownloadIsNotAppliedSilently() = runBlocking {
+        val download = item(SyncActions.DOWNLOAD, "desk.txt")
+        // Desktop would approve nothing when skip is sent; fake returns no approved items.
+        val transport = FakeTransport(
+            listOf(
+                SyncPlanPage("plan-1", 0, 1, true, SyncPlanSummary(download = 1), listOf(download))
+            ),
+            SyncResult("plan-1", "done", 0, emptyList(), emptyList(), null)
+        )
+        val runner = FakeRunner()
+        val engine = AndroidSyncEngine(transport, runner)
+        val preview = engine.requestPreview("pair-1", "Shared", folder, emptyList())
+
+        engine.apply(preview, emptyMap())
+
+        assertTrue(runner.downloads.isEmpty())
+        val decisions = transport.decisions.single()
+        assertTrue(decisions.any { it["rel_path"] == "desk.txt" && it["decision"] == "skip" })
+    }
+
+    @Test
+    fun explicitSkipDownloadIsNotDownloaded() = runBlocking {
+        val download = item(SyncActions.DOWNLOAD, "desk.txt")
+        val transport = FakeTransport(
+            listOf(
+                SyncPlanPage("plan-1", 0, 1, true, SyncPlanSummary(download = 1), listOf(download))
+            ),
+            SyncResult("plan-1", "done", 0, emptyList(), emptyList(), null)
+        )
+        val runner = FakeRunner()
+        val engine = AndroidSyncEngine(transport, runner)
+        val preview = engine.requestPreview("pair-1", "Shared", folder, emptyList())
+
+        engine.apply(preview, mapOf("desk.txt" to SyncDecisions.SKIP))
+
+        assertTrue(runner.downloads.isEmpty())
+        val decisions = transport.decisions.single()
+        assertTrue(decisions.any { it["rel_path"] == "desk.txt" && it["decision"] == "skip" })
+    }
+
+    @Test
+    fun explicitApplyDownloadIsDownloadedAndAcked() = runBlocking {
+        val download = item(SyncActions.DOWNLOAD, "desk.txt")
+        val transport = FakeTransport(
+            listOf(
+                SyncPlanPage("plan-1", 0, 1, true, SyncPlanSummary(download = 1), listOf(download))
+            ),
+            SyncResult("plan-1", "applying", 1, emptyList(), listOf(download), null)
+        )
+        val runner = FakeRunner()
+        val engine = AndroidSyncEngine(transport, runner)
+        val preview = engine.requestPreview("pair-1", "Shared", folder, emptyList())
+
+        val outcome = engine.apply(preview, mapOf("desk.txt" to SyncDecisions.APPLY))
+
+        assertEquals(listOf("desk.txt"), runner.downloads)
+        assertTrue(outcome.failedItems.isEmpty())
+        assertEquals(listOf(Triple("desk.txt", "ok", "d".repeat(64))), transport.acks)
+        val decisions = transport.decisions.single()
+        assertTrue(decisions.any { it["rel_path"] == "desk.txt" && it["decision"] == "apply" })
+    }
+
+    @Test
+    fun mixedApplyAndSkipDownloadsOnlyAppliesSelectedOnes() = runBlocking {
+        val applyDownload = item(SyncActions.DOWNLOAD, "apply.txt")
+        val skipDownload = item(SyncActions.DOWNLOAD, "skip.txt")
+        // Desktop honors decisions and approves only the applied item.
+        val transport = FakeTransport(
+            listOf(
+                SyncPlanPage(
+                    "plan-1", 0, 1, true, SyncPlanSummary(download = 2),
+                    listOf(applyDownload, skipDownload)
+                )
+            ),
+            SyncResult("plan-1", "applying", 1, emptyList(), listOf(applyDownload), null)
+        )
+        val runner = FakeRunner()
+        val engine = AndroidSyncEngine(transport, runner)
+        val preview = engine.requestPreview("pair-1", "Shared", folder, emptyList())
+
+        engine.apply(
+            preview,
+            mapOf(
+                "apply.txt" to SyncDecisions.APPLY,
+                "skip.txt" to SyncDecisions.SKIP
+            )
+        )
+
+        assertEquals(listOf("apply.txt"), runner.downloads)
+        val decisions = transport.decisions.single()
+        assertTrue(decisions.any { it["rel_path"] == "apply.txt" && it["decision"] == "apply" })
+        assertTrue(decisions.any { it["rel_path"] == "skip.txt" && it["decision"] == "skip" })
     }
 }

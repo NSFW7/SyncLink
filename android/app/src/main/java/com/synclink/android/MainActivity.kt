@@ -15,6 +15,7 @@ import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.synclink.android.databinding.ActivityMainBinding
 import com.synclink.android.databinding.ItemFolderBinding
@@ -54,17 +55,22 @@ class MainActivity : AppCompatActivity() {
             )
             true
         } catch (_: Exception) {
-            try {
-                contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-                true
-            } catch (_: Exception) {
-                false
-            }
+            false
         }
         if (!persisted) {
+            showMessage(getString(R.string.folder_permission_failed))
+            return@registerForActivityResult
+        }
+        val hasRead = contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+        val hasWrite = contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }
+        if (!hasRead || !hasWrite) {
+            try {
+                contentResolver.releasePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+            }
             showMessage(getString(R.string.folder_permission_failed))
             return@registerForActivityResult
         }
@@ -82,20 +88,33 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        binding.addressInput.setText(viewModel.lastAddress)
-        binding.portInput.setText(viewModel.lastPort.toString())
-        binding.deviceNameText.text = "${getString(R.string.device_name_label)}: ${viewModel.deviceName} (${android.os.Build.MODEL})"
+        binding.mainContent!!.addressInput.setText(viewModel.lastAddress)
+        binding.mainContent!!.portInput.setText(viewModel.lastPort.toString())
+        binding.mainContent!!.deviceNameText.text = "${getString(R.string.device_name_label)}: ${viewModel.deviceName} (${android.os.Build.MODEL})"
 
-        binding.connectButton.setOnClickListener {
+        setupNavigation()
+
+        val versionName = try {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        binding.mainContent!!.settingsVersionValue.text = "${getString(R.string.settings_version_label)}: $versionName"
+        binding.mainContent!!.openUserGuideFromSettingsButton.setOnClickListener {
+            startActivity(Intent(this, UserGuideActivity::class.java))
+        }
+
+        binding.mainContent!!.connectButton.setOnClickListener {
             viewModel.connect(
-                host = binding.addressInput.text?.toString().orEmpty(),
-                port = binding.portInput.text?.toString()?.trim()?.toIntOrNull() ?: -1,
-                pairingCode = binding.pairingCodeInput.text?.toString()
+                host = binding.mainContent!!.addressInput.text?.toString().orEmpty(),
+                port = binding.mainContent!!.portInput.text?.toString()?.trim()?.toIntOrNull() ?: -1,
+                pairingCode = binding.mainContent!!.pairingCodeInput.text?.toString()
             )
         }
-        binding.disconnectButton.setOnClickListener { viewModel.disconnect(userInitiated = true) }
-        binding.addFolderButton.setOnClickListener { folderPicker.launch(null) }
-        binding.downloadDestinationSpinner.onItemSelectedListener =
+        binding.mainContent!!.disconnectButton.setOnClickListener { viewModel.disconnect(userInitiated = true) }
+        binding.mainContent!!.addFolderButton.setOnClickListener { folderPicker.launch(null) }
+        binding.mainContent!!.downloadDestinationSpinner.onItemSelectedListener =
             object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
                     selectedDestinationFolderId = destinationFolders.getOrNull(position)?.id
@@ -104,14 +123,14 @@ class MainActivity : AppCompatActivity() {
                 override fun onNothingSelected(parent: AdapterView<*>?) = Unit
             }
 
-        binding.uploadButton.setOnClickListener {
+        binding.mainContent!!.uploadButton.setOnClickListener {
             if (!viewModel.uiState.value.isConnected) {
                 showMessage(getString(R.string.connect_first_transfer))
             } else {
                 uploadPicker.launch(arrayOf("*/*"))
             }
         }
-        binding.downloadButton.setOnClickListener {
+        binding.mainContent!!.downloadButton.setOnClickListener {
             if (!viewModel.uiState.value.isConnected) {
                 showMessage(getString(R.string.connect_first_transfer))
             } else {
@@ -123,14 +142,14 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        binding.syncNowButton.setOnClickListener {
+        binding.mainContent!!.syncNowButton.setOnClickListener {
             if (!viewModel.uiState.value.isConnected) {
                 showMessage(getString(R.string.connect_first_transfer))
             } else {
                 startSyncFlow()
             }
         }
-        binding.clearTransfersButton.setOnClickListener { viewModel.clearFinishedTransfers() }
+        binding.mainContent!!.clearTransfersButton.setOnClickListener { viewModel.clearFinishedTransfers() }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -142,7 +161,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 launch {
                     viewModel.foldersBusy.collect { busy ->
-                        binding.addFolderButton.isEnabled = !busy
+                        binding.mainContent!!.addFolderButton.isEnabled = !busy
                         renderFolders(viewModel.folders.value)
                     }
                 }
@@ -154,7 +173,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 launch {
                     viewModel.syncBusy.collect { busy ->
-                        binding.syncNowButton.isEnabled =
+                        binding.mainContent!!.syncNowButton.isEnabled =
                             !busy && viewModel.uiState.value.isConnected
                     }
                 }
@@ -166,12 +185,97 @@ class MainActivity : AppCompatActivity() {
                 }
                 launch {
                     viewModel.busy.collect { busy ->
-                        binding.connectButton.isEnabled = !busy && !viewModel.uiState.value.isConnected
-                        binding.disconnectButton.isEnabled = !busy && (viewModel.uiState.value.isConnected || viewModel.uiState.value.isConnecting)
+                        binding.mainContent!!.connectButton.isEnabled = !busy && !viewModel.uiState.value.isConnected
+                        binding.mainContent!!.disconnectButton.isEnabled = !busy && (viewModel.uiState.value.isConnected || viewModel.uiState.value.isConnecting)
                     }
                 }
             }
         }
+    }
+
+    private fun setupNavigation() {
+        val drawer = binding.drawerLayout
+        val nav = binding.navigationView
+        val toolbar = binding.mainContent!!.topAppBar
+        val isDrawer = (nav.layoutParams as? androidx.drawerlayout.widget.DrawerLayout.LayoutParams) != null
+
+        if (isDrawer) {
+            toolbar.setNavigationIcon(android.R.drawable.ic_menu_sort_by_size)
+            toolbar.setNavigationContentDescription(R.string.nav_open)
+            toolbar.setNavigationOnClickListener { drawer.openDrawer(androidx.core.view.GravityCompat.START) }
+        } else {
+            toolbar.navigationIcon = null
+            drawer.setDrawerLockMode(androidx.drawerlayout.widget.DrawerLayout.LOCK_MODE_LOCKED_CLOSED)
+        }
+
+        nav.setNavigationItemSelectedListener { item ->
+            when (item.itemId) {
+                R.id.nav_home -> {
+                    showSection(R.id.nav_home)
+                    drawer?.closeDrawers()
+                    true
+                }
+                R.id.nav_transfers -> {
+                    showSection(R.id.nav_transfers)
+                    drawer?.closeDrawers()
+                    true
+                }
+                R.id.nav_history -> {
+                    showSection(R.id.nav_history)
+                    drawer?.closeDrawers()
+                    true
+                }
+                R.id.nav_devices -> {
+                    showSection(R.id.nav_devices)
+                    drawer?.closeDrawers()
+                    true
+                }
+                R.id.nav_settings -> {
+                    showSection(R.id.nav_settings)
+                    drawer?.closeDrawers()
+                    true
+                }
+                else -> false
+            }
+        }
+        nav.setCheckedItem(R.id.nav_home)
+        showSection(R.id.nav_home)
+    }
+
+    private var selectedSection: Int = R.id.nav_home
+
+    private fun currentSectionId(): Int = selectedSection
+
+    private fun showSection(sectionId: Int) {
+        selectedSection = sectionId
+        val isHome = sectionId == R.id.nav_home
+        val isTransfers = sectionId == R.id.nav_transfers
+        val isHistory = sectionId == R.id.nav_history
+        val isDevices = sectionId == R.id.nav_devices
+        val isSettings = sectionId == R.id.nav_settings
+
+        // Home: desktop connection only (branding + connection card).
+        binding.mainContent!!.sectionHomeHeader.isVisible = isHome
+        binding.mainContent!!.sectionDevices.isVisible = isHome || isDevices
+
+        // Transfers: transfer management + folder/actions used by transfers/sync.
+        binding.mainContent!!.sectionHome.isVisible = isTransfers
+        binding.mainContent!!.sectionTransfers.isVisible = isTransfers
+
+        // History: recent activity/transfer history.
+        binding.mainContent!!.sectionHistory.isVisible = isHistory
+
+        // Settings: in-app section (navbar remains accessible).
+        binding.mainContent!!.sectionSettings.isVisible = isSettings
+
+        binding.mainContent!!.topAppBar.title = when (sectionId) {
+            R.id.nav_transfers -> getString(R.string.nav_transfers)
+            R.id.nav_history -> getString(R.string.nav_history)
+            R.id.nav_devices -> getString(R.string.nav_devices)
+            R.id.nav_settings -> getString(R.string.nav_settings)
+            else -> getString(R.string.nav_home)
+        }
+        binding.navigationView.setCheckedItem(sectionId)
     }
 
     override fun onResume() {
@@ -186,30 +290,30 @@ class MainActivity : AppCompatActivity() {
             ConnectionStatus.CONNECTED -> R.string.status_connected to R.color.status_connected
             ConnectionStatus.ERROR -> R.string.status_error to R.color.status_error
         }
-        binding.statusText.text = getString(labelRes)
-        binding.statusText.setTextColor(ContextCompat.getColor(this, colorRes))
-        binding.statusDot.background.mutate().setTint(ContextCompat.getColor(this, colorRes))
-        binding.statusDetailText.text = state.detail
+        binding.mainContent!!.statusText.text = getString(labelRes)
+        binding.mainContent!!.statusText.setTextColor(ContextCompat.getColor(this, colorRes))
+        binding.mainContent!!.statusDot.background.mutate().setTint(ContextCompat.getColor(this, colorRes))
+        binding.mainContent!!.statusDetailText.text = state.detail
 
         val busy = viewModel.busy.value
-        binding.connectButton.isEnabled = !busy && !state.isConnected
-        binding.disconnectButton.isEnabled = !busy && (state.isConnected || state.isConnecting)
-        binding.addressInput.isEnabled = !state.isConnecting && !state.isConnected
-        binding.portInput.isEnabled = !state.isConnecting && !state.isConnected
-        binding.pairingCodeInput.isEnabled = !state.isConnecting && !state.isConnected
+        binding.mainContent!!.connectButton.isEnabled = !busy && !state.isConnected
+        binding.mainContent!!.disconnectButton.isEnabled = !busy && (state.isConnected || state.isConnecting)
+        binding.mainContent!!.addressInput.isEnabled = !state.isConnecting && !state.isConnected
+        binding.mainContent!!.portInput.isEnabled = !state.isConnecting && !state.isConnected
+        binding.mainContent!!.pairingCodeInput.isEnabled = !state.isConnecting && !state.isConnected
 
         // Upload/download are manual transfers; Sync Now previews a folder sync.
-        binding.uploadButton.isEnabled = state.isConnected
-        binding.downloadButton.isEnabled = state.isConnected
-        binding.syncNowButton.isEnabled = state.isConnected && !viewModel.syncBusy.value
+        binding.mainContent!!.uploadButton.isEnabled = state.isConnected
+        binding.mainContent!!.downloadButton.isEnabled = state.isConnected
+        binding.mainContent!!.syncNowButton.isEnabled = state.isConnected && !viewModel.syncBusy.value
     }
 
     private fun renderFolders(folders: List<FolderRecord>) {
-        binding.foldersContainer.removeAllViews()
+        binding.mainContent!!.foldersContainer.removeAllViews()
         val busy = viewModel.foldersBusy.value
-        binding.foldersEmptyText.isVisible = folders.isEmpty() && !busy
+        binding.mainContent!!.foldersEmptyText.isVisible = folders.isEmpty() && !busy
         folders.forEach { folder ->
-            val row = ItemFolderBinding.inflate(layoutInflater, binding.foldersContainer, false)
+            val row = ItemFolderBinding.inflate(layoutInflater, binding.mainContent!!.foldersContainer, false)
             row.folderName.text = folder.displayName
             row.folderStatus.text = getString(permissionLabel(folder.permission))
             row.folderStatus.setTextColor(
@@ -219,7 +323,7 @@ class MainActivity : AppCompatActivity() {
             row.openFolderButton.setOnClickListener { openFolder(folder) }
             row.removeFolderButton.isEnabled = !busy
             row.removeFolderButton.setOnClickListener { confirmRemoveFolder(folder) }
-            binding.foldersContainer.addView(row.root)
+            binding.mainContent!!.foldersContainer.addView(row.root)
         }
         renderDestinationSpinner(folders)
     }
@@ -230,17 +334,17 @@ class MainActivity : AppCompatActivity() {
             .ifEmpty { listOf(getString(R.string.no_download_destination)) }
         val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_item, labels)
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        binding.downloadDestinationSpinner.adapter = adapter
+        binding.mainContent!!.downloadDestinationSpinner.adapter = adapter
         val selectedIndex = destinationFolders.indexOfFirst { it.id == selectedDestinationFolderId }
         if (selectedIndex >= 0) {
-            binding.downloadDestinationSpinner.setSelection(selectedIndex, false)
+            binding.mainContent!!.downloadDestinationSpinner.setSelection(selectedIndex, false)
         } else {
             selectedDestinationFolderId = destinationFolders.firstOrNull()?.id
         }
     }
 
     private fun currentDestinationFolder(): FolderRecord? {
-        val position = binding.downloadDestinationSpinner.selectedItemPosition
+        val position = binding.mainContent!!.downloadDestinationSpinner.selectedItemPosition
         return destinationFolders.getOrNull(position)
             ?: destinationFolders.firstOrNull { it.id == selectedDestinationFolderId }
             ?: destinationFolders.firstOrNull()
@@ -280,22 +384,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderTransfers(records: List<TransferRecord>) {
-        binding.transfersContainer.removeAllViews()
-        binding.transfersEmptyText.isVisible = records.isEmpty()
-        binding.clearTransfersButton.isVisible = records.any {
+        binding.mainContent!!.transfersContainer.removeAllViews()
+        binding.mainContent!!.transfersEmptyText.isVisible = records.isEmpty()
+        binding.mainContent!!.clearTransfersButton.isVisible = records.any {
             it.state == TransferState.COMPLETED || it.state == TransferState.CANCELLED
         }
 
         val headline = records.firstOrNull { it.state.isActive } ?: records.firstOrNull()
         if (headline == null) {
-            binding.transferProgress.isIndeterminate = false
-            binding.transferProgress.progress = 0
-            binding.transferStatusText.text = getString(R.string.transfer_idle)
+            binding.mainContent!!.transferProgress.isIndeterminate = false
+            binding.mainContent!!.transferProgress.progress = 0
+            binding.mainContent!!.transferStatusText.text = getString(R.string.transfer_idle)
         } else {
-            binding.transferProgress.isIndeterminate =
+            binding.mainContent!!.transferProgress.isIndeterminate =
                 headline.state == TransferState.QUEUED || headline.state == TransferState.CONNECTING
-            binding.transferProgress.progress = headline.progressPercent
-            binding.transferStatusText.text = buildString {
+            binding.mainContent!!.transferProgress.progress = headline.progressPercent
+            binding.mainContent!!.transferStatusText.text = buildString {
                 append(headline.fileName)
                 append(" — ")
                 append(stateLabel(headline.state))
@@ -331,7 +435,7 @@ class MainActivity : AppCompatActivity() {
             row.cancelTransferButton.setOnClickListener { viewModel.cancelTransfer(record.id) }
             row.retryTransferButton.isVisible = record.canRetry
             row.retryTransferButton.setOnClickListener { viewModel.retryTransfer(record.id) }
-            binding.transfersContainer.addView(row.root)
+            binding.mainContent!!.transfersContainer.addView(row.root)
         }
     }
 
@@ -560,15 +664,13 @@ class MainActivity : AppCompatActivity() {
     private fun showSyncPreviewDialog(preview: SyncPreview) {
         val summary = preview.summary
         val text = buildString {
+            append(getString(R.string.sync_preview_intro))
+            append("\n\n")
             append(getString(R.string.sync_summary_line, summary.upload, summary.download))
-            if (summary.deletions > 0) {
-                append("\n")
-                append(getString(R.string.sync_summary_deletions, summary.deletions))
-            }
-            if (summary.conflict > 0) {
-                append("\n")
-                append(getString(R.string.sync_summary_conflicts, summary.conflict))
-            }
+            append("\n")
+            append(getString(R.string.sync_summary_deletions, summary.deletions))
+            append("\n")
+            append(getString(R.string.sync_summary_conflicts, summary.conflict))
             if (summary.skip > 0) {
                 append("\n")
                 append(getString(R.string.sync_summary_skipped, summary.skip))
@@ -577,27 +679,58 @@ class MainActivity : AppCompatActivity() {
                 append("\n")
                 append(getString(R.string.sync_blocked, summary.blockedReason))
             }
-            preview.items.take(12).forEach { item ->
-                append("\n• ")
-                append(item.action)
-                append(": ")
-                append(item.relPath)
+            if (preview.items.isEmpty()) {
+                append("\n\n")
+                append(getString(R.string.sync_no_changes))
+            } else {
+                append("\n\n")
+                append(getString(R.string.sync_preview_changes))
+                append(":")
+                preview.items.forEach { item ->
+                    append("\n• ")
+                    append(actionLabel(item.action))
+                    append(" — ")
+                    append(item.relPath)
+                    if (item.detail.isNotBlank()) {
+                        append("\n  ")
+                        append(item.detail)
+                    }
+                }
             }
-            if (preview.items.size > 12) append("\n…")
         }
+        val content = android.widget.TextView(this).apply {
+            this.text = text
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+            textSize = 14f
+            setLineSpacing(0f, 1.2f)
+            val pad = (16 * resources.displayMetrics.density).toInt()
+            setPadding(pad, (12 * resources.displayMetrics.density).toInt(), pad, 0)
+        }
+        val scroll = android.widget.ScrollView(this).apply { addView(content) }
         MaterialAlertDialogBuilder(this)
             .setTitle(R.string.sync_preview_title)
-            .setMessage(text)
+            .setView(scroll)
             .setNegativeButton(android.R.string.cancel, null)
             .setNeutralButton(R.string.sync_resolve) { _, _ -> resolveSyncItems(preview) }
             .setPositiveButton(R.string.sync_apply) { _, _ ->
-                viewModel.applySyncPreview(preview, emptyMap())
+                // Explicitly apply all transfers. Conflicts/deletions without a decision
+                // remain unresolved and will be skipped by the engine's safety net.
+                val applyDecisions = preview.items
+                    .filter { it.isTransfer }
+                    .associate { it.relPath to SyncDecisions.APPLY }
+                viewModel.applySyncPreview(preview, applyDecisions)
             }
             .show()
     }
 
     private fun resolveSyncItems(preview: SyncPreview) {
-        val pending = preview.items.filter { it.needsResolution }.toMutableList()
+        val pending = preview.items
+            .filter { it.needsResolution || it.isTransfer }
+            .toMutableList()
+        if (pending.isEmpty()) {
+            showMessage(getString(R.string.sync_nothing_to_resolve))
+            return
+        }
         val decisions = mutableMapOf<String, String>()
         fun next() {
             val item = if (pending.isEmpty()) null else pending.removeAt(0)
@@ -605,29 +738,116 @@ class MainActivity : AppCompatActivity() {
                 viewModel.applySyncPreview(preview, decisions)
                 return
             }
-            val options = if (item.action == SyncActions.CONFLICT) {
-                listOf(
-                    SyncDecisions.KEEP_ANDROID,
-                    SyncDecisions.KEEP_DESKTOP,
-                    SyncDecisions.KEEP_BOTH,
-                    SyncDecisions.SKIP
-                )
-            } else {
-                listOf(SyncDecisions.CONFIRM_DELETE, SyncDecisions.RESTORE, SyncDecisions.SKIP)
-            }
-            MaterialAlertDialogBuilder(this)
-                .setTitle(item.relPath)
-                .setMessage(item.detail.ifBlank { item.action })
-                .setItems(options.toTypedArray()) { _, which ->
-                    decisions[item.relPath] = options[which]
-                    next()
+            val isConflict = item.action == SyncActions.CONFLICT
+            val isTransfer = item.isTransfer
+            val options: List<String>
+            val labels: List<String>
+            val explanation: String
+            val titleRes: Int
+            when {
+                isConflict -> {
+                    titleRes = R.string.sync_decision_conflict_title
+                    explanation = getString(R.string.sync_conflict_explain)
+                    options = listOf(
+                        SyncDecisions.KEEP_ANDROID,
+                        SyncDecisions.KEEP_DESKTOP,
+                        SyncDecisions.KEEP_BOTH,
+                        SyncDecisions.SKIP
+                    )
+                    labels = listOf(
+                        getString(R.string.sync_conflict_keep_android),
+                        getString(R.string.sync_conflict_keep_desktop),
+                        getString(R.string.sync_conflict_keep_both),
+                        getString(R.string.sync_conflict_skip)
+                    )
                 }
-                .setNegativeButton(R.string.sync_skip_rest) { _, _ ->
+                isTransfer -> {
+                    titleRes = R.string.sync_decision_transfer_title
+                    explanation = getString(R.string.sync_transfer_explain)
+                    options = listOf(SyncDecisions.APPLY, SyncDecisions.SKIP)
+                    labels = listOf(
+                        getString(R.string.sync_transfer_apply),
+                        getString(R.string.sync_transfer_skip)
+                    )
+                }
+                else -> {
+                    titleRes = R.string.sync_decision_deletion_title
+                    explanation = getString(R.string.sync_delete_explain)
+                    options = listOf(SyncDecisions.CONFIRM_DELETE, SyncDecisions.RESTORE, SyncDecisions.SKIP)
+                    labels = listOf(
+                        getString(R.string.sync_delete_confirm),
+                        getString(R.string.sync_delete_restore),
+                        getString(R.string.sync_delete_skip)
+                    )
+                }
+            }
+            val detail = item.detail.ifBlank { actionLabel(item.action) }
+            val density = resources.displayMetrics.density
+            val pad = (16 * density).toInt()
+            val verticalPad = (10 * density).toInt()
+            val container = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                setPadding(pad, (12 * density).toInt(), pad, pad)
+            }
+            val messageView = android.widget.TextView(this).apply {
+                text = item.relPath + "\n\n" + explanation + "\n\n" + detail
+                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                textSize = 14f
+                setLineSpacing(0f, 1.2f)
+                setPadding(0, 0, 0, verticalPad)
+            }
+            container.addView(messageView)
+            val dialog = MaterialAlertDialogBuilder(this)
+                .setTitle(titleRes)
+                .setView(android.widget.ScrollView(this).apply { addView(container) })
+                .setCancelable(true)
+                .create()
+            labels.forEachIndexed { index, label ->
+                val button = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                    text = label
+                    isAllCaps = false
+                    setPadding(pad, verticalPad, pad, verticalPad)
+                    setOnClickListener {
+                        decisions[item.relPath] = options[index]
+                        dialog.dismiss()
+                        next()
+                    }
+                }
+                container.addView(button)
+            }
+            val skipRestButton = MaterialButton(this, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
+                text = getString(R.string.sync_skip_rest)
+                isAllCaps = false
+                setPadding(pad, verticalPad, pad, verticalPad)
+                setOnClickListener {
+                    pending.forEach { remaining -> decisions.putIfAbsent(remaining.relPath, SyncDecisions.SKIP) }
+                    dialog.dismiss()
                     viewModel.applySyncPreview(preview, decisions)
                 }
-                .show()
+            }
+            if (pending.isNotEmpty()) {
+                container.addView(skipRestButton)
+            }
+            val cancelButton = MaterialButton(this, null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
+                text = getString(android.R.string.cancel)
+                isAllCaps = false
+                setPadding(pad, verticalPad, pad, verticalPad)
+                setOnClickListener {
+                    dialog.dismiss()
+                }
+            }
+            container.addView(cancelButton)
+            dialog.show()
         }
         next()
+    }
+
+    private fun actionLabel(action: String): String = when (action) {
+        SyncActions.UPLOAD -> getString(R.string.direction_upload)
+        SyncActions.DOWNLOAD -> getString(R.string.direction_download)
+        SyncActions.DELETE_DESKTOP, SyncActions.DELETE_ANDROID -> "Deletion"
+        SyncActions.CONFLICT -> getString(R.string.sync_decision_conflict_title)
+        else -> action.replace('_', ' ').replaceFirstChar { it.uppercase() }
     }
 
     private fun showPairDialog(titleRes: Int, pairs: List<DesktopPair>, onChosen: (DesktopPair) -> Unit) {
@@ -641,7 +861,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderActivity(items: List<String>) {
-        binding.activityLogText.text = if (items.isEmpty()) {
+        binding.mainContent!!.activityLogText.text = if (items.isEmpty()) {
             getString(R.string.no_activity)
         } else {
             items.joinToString("\n")

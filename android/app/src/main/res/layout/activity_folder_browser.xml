@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/surface_light"
+    android:background="@color/surface_main"
     android:orientation="vertical">
 
     <LinearLayout
@@ -13,43 +13,47 @@
         android:paddingStart="16dp"
         android:paddingTop="12dp"
         android:paddingEnd="16dp"
-        android:paddingBottom="16dp">
+        android:paddingBottom="18dp">
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/browserUpButton"
             style="@style/Widget.Material3.Button.TextButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:minHeight="48dp"
             android:minWidth="0dp"
+            android:paddingStart="0dp"
+            android:paddingEnd="8dp"
             android:text="@string/browse_up"
-            android:textColor="@color/white" />
+            android:textColor="@color/text_on_brand" />
 
         <TextView
             android:id="@+id/browserFolderName"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="6dp"
             android:ellipsize="end"
             android:maxLines="2"
-            android:textColor="@color/white"
-            android:textSize="22sp"
+            android:textColor="@color/text_on_brand"
+            android:textSize="24sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/browserBreadcrumb"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="6dp"
             android:ellipsize="middle"
             android:maxLines="2"
-            android:textColor="#D7E5F7"
-            android:textSize="12sp" />
+            android:textColor="@color/text_on_brand_muted"
+            android:textSize="13sp" />
     </LinearLayout>
 
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:paddingTop="8dp">
 
         <ListView
             android:id="@+id/browserList"

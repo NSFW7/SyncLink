@@ -3,6 +3,7 @@ package com.synclink.android.transfers
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.documentfile.provider.DocumentFile
 import java.io.FileNotFoundException
@@ -63,19 +64,73 @@ object AndroidTransferFiles {
             false
         }
 
-    fun isFolderWritable(context: Context, treeUri: String): Boolean {
+    fun hasPersistedReadWrite(context: Context, treeUriString: String): Boolean {
         return try {
-            val uri = Uri.parse(treeUri)
-            val resolver = context.applicationContext.contentResolver
-            val hasWrite = resolver.persistedUriPermissions.any {
-                it.isWritePermission && it.uri == uri
-            }
-            if (!hasWrite) return false
-            val document = DocumentFile.fromTreeUri(context, uri)
-            document != null && document.exists() && document.isDirectory &&
-                document.canRead() && document.canWrite()
+            val uri = Uri.parse(treeUriString)
+            val persisted = context.applicationContext.contentResolver.persistedUriPermissions
+                .filter { it.uri == uri }
+            persisted.any { it.isReadPermission } && persisted.any { it.isWritePermission }
         } catch (_: Exception) {
             false
+        }
+    }
+
+    /**
+     * Returns the persisted tree URI that grants access to [candidateUriString], or null.
+     * Accepts the tree URI itself or a document URI that belongs to a persisted tree.
+     */
+    fun grantedTreeUriFor(context: Context, candidateUriString: String): String? {
+        return try {
+            val candidate = Uri.parse(candidateUriString)
+            val resolver = context.applicationContext.contentResolver
+            val grants = resolver.persistedUriPermissions
+            // Exact tree URI grant.
+            val exact = grants.firstOrNull { it.uri == candidate && it.isReadPermission && it.isWritePermission }
+            if (exact != null) return exact.uri.toString()
+            // Document URI under a granted tree.
+            if (!DocumentsContract.isDocumentUri(context, candidate)) {
+                // Some providers return tree-document shaped URIs that are also documents.
+                // Fall through to tree-id comparison when possible.
+            }
+            val candidateDocId = runCatching { DocumentsContract.getDocumentId(candidate) }.getOrNull()
+                ?: return null
+            val candidateAuthority = candidate.authority ?: return null
+            grants.firstOrNull { grant ->
+                grant.isReadPermission && grant.isWritePermission &&
+                    DocumentsContract.isTreeUri(grant.uri) &&
+                    grant.uri.authority == candidateAuthority &&
+                    runCatching {
+                        val treeDocId = DocumentsContract.getTreeDocumentId(grant.uri)
+                        candidateDocId == treeDocId || candidateDocId.startsWith("$treeDocId/")
+                    }.getOrDefault(false)
+            }?.uri?.toString()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun isFolderWritable(context: Context, treeUri: String, targetFolderUri: String = treeUri): Boolean {
+        return try {
+            if (!hasPersistedReadWrite(context, treeUri)) return false
+            val target = Uri.parse(targetFolderUri)
+            val tree = Uri.parse(treeUri)
+            if (target != tree && grantedTreeUriFor(context, targetFolderUri) != treeUri) return false
+            val document = documentForTarget(context, treeUri, targetFolderUri) ?: return false
+            document.exists() && document.isDirectory && document.canRead()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun documentForTarget(context: Context, treeUri: String, targetFolderUri: String): DocumentFile? {
+        val target = Uri.parse(targetFolderUri)
+        val tree = Uri.parse(treeUri)
+        return if (target == tree || DocumentsContract.isTreeUri(target)) {
+            DocumentFile.fromTreeUri(context, target)
+        } else {
+            // Document URI under a granted tree.
+            DocumentFile.fromSingleUri(context, target)
+                ?: DocumentFile.fromTreeUri(context, tree)
         }
     }
 
@@ -93,29 +148,75 @@ object AndroidTransferFiles {
         context.applicationContext.contentResolver.openInputStream(uri)
             ?: throw FileNotFoundException("could not open selected file")
 
-    private fun folderDocument(context: Context, folderUri: String): DocumentFile {
-        val document = DocumentFile.fromTreeUri(context, Uri.parse(folderUri))
+    fun resolveTreeUri(context: Context, treeUri: String?, folderUri: String?): String {
+        val candidate = folderUri?.takeIf { it.isNotBlank() }
+            ?: treeUri?.takeIf { it.isNotBlank() }
             ?: throw FileNotFoundException("destination folder is unavailable")
-        if (!document.exists() || !document.isDirectory || !document.canRead() || !document.canWrite()) {
-            throw SecurityException("destination folder is not writable")
+        val explicitTree = treeUri?.takeIf { it.isNotBlank() }
+        if (explicitTree != null) return explicitTree
+        return grantedTreeUriFor(context, candidate)
+            ?: throw SecurityException("destination folder permission is missing")
+    }
+
+    private fun folderDocument(
+        context: Context,
+        folderUri: String,
+        permissionTreeUri: String = resolveTreeUri(context, null, folderUri)
+    ): DocumentFile {
+        val tree = Uri.parse(permissionTreeUri)
+        val target = Uri.parse(folderUri)
+        if (!hasPersistedReadWrite(context, permissionTreeUri)) {
+            throw SecurityException("destination folder permission is missing")
+        }
+        if (target != tree && grantedTreeUriFor(context, folderUri) != permissionTreeUri) {
+            throw SecurityException("destination folder is outside the granted folder")
+        }
+        val document = documentForTarget(context, permissionTreeUri, folderUri)
+            ?: throw FileNotFoundException("destination folder is unavailable")
+        if (!document.exists() || !document.isDirectory || !document.canRead()) {
+            throw FileNotFoundException("destination folder is unavailable")
         }
         return document
     }
 
-    fun childFile(context: Context, folderUri: String, fileName: String): DocumentFile? {
-        val folder = folderDocument(context, folderUri)
+    fun childFile(
+        context: Context,
+        folderUri: String,
+        fileName: String,
+        permissionTreeUri: String = resolveTreeUri(context, null, folderUri)
+    ): DocumentFile? {
+        val folder = folderDocument(context, folderUri, permissionTreeUri)
         return folder.listFiles().firstOrNull {
             !it.isDirectory && it.name == fileName
         }
     }
 
-    fun childExists(context: Context, folderUri: String, fileName: String): Boolean =
-        childFile(context, folderUri, fileName) != null
+    fun childExists(
+        context: Context,
+        folderUri: String,
+        fileName: String,
+        permissionTreeUri: String = resolveTreeUri(context, null, folderUri)
+    ): Boolean =
+        childFile(context, folderUri, fileName, permissionTreeUri) != null
 
-    fun createOrFindTempFile(context: Context, folderUri: String, transferId: String): DocumentFile {
+    fun childExistsIn(folder: DocumentFile, fileName: String): Boolean =
+        folder.listFiles().any { !it.isDirectory && it.name == fileName }
+
+    fun createOrFindTempFile(
+        context: Context,
+        folderUri: String,
+        transferId: String,
+        permissionTreeUri: String = resolveTreeUri(context, null, folderUri)
+    ): DocumentFile {
         val tempName = TransferSanitizer.tempFileName(transferId)
             ?: throw IllegalArgumentException("invalid transfer id")
-        val folder = folderDocument(context, folderUri)
+        val folder = folderDocument(context, folderUri, permissionTreeUri)
+        return createOrFindTempIn(folder, transferId)
+    }
+
+    fun createOrFindTempIn(folder: DocumentFile, transferId: String): DocumentFile {
+        val tempName = TransferSanitizer.tempFileName(transferId)
+            ?: throw IllegalArgumentException("invalid transfer id")
         folder.listFiles().firstOrNull { !it.isDirectory && it.name == tempName }?.let { return it }
         return folder.createFile("application/octet-stream", tempName)
             ?: throw FileNotFoundException("could not create temporary download file")
@@ -185,9 +286,20 @@ object AndroidTransferFiles {
         tempUriString: String,
         folderUri: String,
         finalName: String,
+        replaceExisting: Boolean,
+        permissionTreeUri: String = resolveTreeUri(context, null, folderUri)
+    ): Boolean {
+        val folder = folderDocument(context, folderUri, permissionTreeUri)
+        return publishDownloadIn(context, tempUriString, folder, finalName, replaceExisting)
+    }
+
+    fun publishDownloadIn(
+        context: Context,
+        tempUriString: String,
+        folder: DocumentFile,
+        finalName: String,
         replaceExisting: Boolean
     ): Boolean {
-        val folder = folderDocument(context, folderUri)
         // Prefer the child as enumerated from the tree: renameTo() is not
         // supported on a fromSingleUri() DocumentFile and throws there.
         val listedTemp = folder.listFiles().firstOrNull { it.uri.toString() == tempUriString }

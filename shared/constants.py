@@ -4,7 +4,7 @@ from __future__ import annotations
 
 APP_NAME = "SyncLink"
 TAGLINE = "Your Offline Sync App"
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 BUILD = "Stage 6"
 PROTOCOL_VERSION = 1
 

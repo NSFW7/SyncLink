@@ -36,6 +36,7 @@ data class TransferRecord(
     val expectedSha256: String = "",
     val sourceUri: String? = null,
     val destinationFolderUri: String? = null,
+    val destinationTreeUri: String? = null,
     val destinationFolderName: String = "",
     val tempUri: String? = null,
     val replaceConfirmed: Boolean = false,

@@ -1,18 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Brand / semantic palette (Light) - Calm Utility / Trusted Local Sync -->
     <color name="brand_navy">#0B1F3A</color>
     <color name="brand_navy_dark">#07172C</color>
     <color name="brand_blue">#2F7CF6</color>
     <color name="brand_blue_soft">#DCEBFF</color>
+
+    <color name="color_primary">@color/brand_blue</color>
+    <color name="color_on_primary">#FFFFFF</color>
+    <color name="color_primary_container">#DCEBFF</color>
+    <color name="color_on_primary_container">#0B2A52</color>
+
+    <color name="color_secondary">#1E4E7A</color>
+    <color name="color_on_secondary">#FFFFFF</color>
+    <color name="color_secondary_container">#D7E7F8</color>
+    <color name="color_on_secondary_container">#102A43</color>
+
+    <color name="surface_main">#F5F7FB</color>
     <color name="surface_light">#F5F7FB</color>
     <color name="surface_card">#FFFFFF</color>
+    <color name="surface_elevated">#FFFFFF</color>
     <color name="surface_card_alt">#EEF3F9</color>
+
     <color name="text_primary">#142033</color>
     <color name="text_secondary">#5D6B7D</color>
+    <color name="text_on_brand">#FFFFFF</color>
+    <color name="text_on_brand_muted">#D7E5F7</color>
+
+    <color name="outline">#C9D6E5</color>
+    <color name="divider">#D9E2EE</color>
+
     <color name="status_connected">#1F9D63</color>
     <color name="status_connecting">#D48A1D</color>
     <color name="status_disconnected">#8A96A8</color>
     <color name="status_error">#D9534F</color>
+    <color name="status_success">@color/status_connected</color>
+    <color name="status_warning">@color/status_connecting</color>
+    <color name="status_danger">@color/status_error</color>
+
+    <color name="state_disabled_fg">#9AA8B8</color>
+    <color name="state_disabled_bg">#E6EBF1</color>
+
     <color name="white">#FFFFFF</color>
-    <color name="divider">#D9E2EE</color>
 </resources>

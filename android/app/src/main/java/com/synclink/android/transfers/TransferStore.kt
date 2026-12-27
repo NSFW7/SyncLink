@@ -25,6 +25,7 @@ object TransferRecordJson {
             item.addProperty("expectedSha256", record.expectedSha256)
             item.addProperty("sourceUri", record.sourceUri)
             item.addProperty("destinationFolderUri", record.destinationFolderUri)
+            item.addProperty("destinationTreeUri", record.destinationTreeUri)
             item.addProperty("destinationFolderName", record.destinationFolderName)
             item.addProperty("tempUri", record.tempUri)
             item.addProperty("replaceConfirmed", record.replaceConfirmed)
@@ -60,6 +61,7 @@ object TransferRecordJson {
                         expectedSha256 = item.stringOrNull("expectedSha256").orEmpty(),
                         sourceUri = item.stringOrNull("sourceUri"),
                         destinationFolderUri = item.stringOrNull("destinationFolderUri"),
+                        destinationTreeUri = item.stringOrNull("destinationTreeUri"),
                         destinationFolderName = item.stringOrNull("destinationFolderName").orEmpty(),
                         tempUri = item.stringOrNull("tempUri"),
                         replaceConfirmed = item.boolOrFalse("replaceConfirmed"),

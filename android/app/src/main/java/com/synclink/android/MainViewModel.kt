@@ -267,6 +267,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val preview = withContext(Dispatchers.IO) {
                     val client = activeClient
                         ?: throw IllegalStateException("Connect to the desktop first")
+                    if (!AndroidTransferFiles.hasPersistedReadWrite(getApplication(), folder.treeUri)) {
+                        throw SecurityException(
+                            "This folder's access has expired. Select the folder again to continue syncing."
+                        )
+                    }
                     val source = AndroidFolderChildrenSource(getApplication(), folder.treeUri)
                     val hasher = SyncFileHasher { uri ->
                         AndroidTransferFiles.hashUri(getApplication(), Uri.parse(uri))

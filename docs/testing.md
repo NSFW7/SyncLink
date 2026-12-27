@@ -26,9 +26,13 @@ storage), and Stage 6 synchronization (pure planner decisions, manifest/plan
 validation and paging, TCP manifest → plan → apply → ack sessions, stale
 items, blocked mass deletion, upload destination race, sync invites).
 
-Stage 6 baseline: **145 tests, 145 passed** on macOS, and the same suite is
-green in GitHub Actions on Ubuntu. This includes the two UDP discovery tests,
-which share the discovery port through `SO_REUSEPORT`.
+Stage 6 baseline (historical): **145 tests passed** on macOS and in Ubuntu CI at the time of that baseline.
+
+Current local verification (v0.6.1 prep run): **156 passed, 2 failed** from `.venv/bin/python -m pytest -q` (full desktop suite). The two failures are environment-sensitive local-network discovery checks, not sync/transfer regressions:
+- `tests/test_hardening.py::test_real_interface_discovery`
+- `tests/test_network.py::test_discovery_detects_device`
+
+Focused sync/transfer suites passed in this run: `tests/test_sync_planner.py tests/test_sync_session.py tests/test_sync_engine.py tests/test_sync_protocol.py tests/test_transfer_stage5.py` (**100 passed**).
 
 ## Android JVM tests
 
@@ -40,16 +44,14 @@ From `android/` (JDK 17, Android SDK 34):
 ./gradlew :app:lintDebug   # needs network on first run to fetch lint deps
 ```
 
-Stage 6 baseline: **60 passed, 0 failed, 0 skipped** (45 from Stages 1–5 plus
-15 sync tests for models, path rules, index diffing, the SAF scanner with fake
-sources and the apply engine with a fake transport/runner). The debug APK
-builds and `lintDebug` passes with **0 errors and 24 warnings**. The same
-Gradle tasks are green in GitHub Actions.
+Stage 6 baseline (historical): **60 passed, 0 failed, 0 skipped**; debug APK builds and `lintDebug` reported 0 errors / 24 warnings.
+
+Current local verification (v0.6.1 prep run): `:app:testDebugUnitTest :app:assembleDebug :app:assembleRelease` **BUILD SUCCESSFUL** (Android Gradle/JDK 17). `lintDebug` was not rerun separately in this session.
 
 ## Physical-device testing
 
 Performed on a Samsung Galaxy S7 (SM-G930V, Android 8.0 / API 26) against a
-Kali Linux desktop over a phone hotspot. Each item was verified with SHA-256
+Kali Linux desktop over a phone hotspot (Stage 5). Items were verified with SHA-256
 comparison between source and destination where applicable:
 
 - Pairing with a fresh one-time code, then code-less trusted reconnect.
@@ -69,9 +71,9 @@ comparison between source and destination where applicable:
 Not physically forced: phone-storage exhaustion and live permission
 revocation (covered by automated tests/code paths instead).
 
-Stage 6 synchronization was tested on physical devices by the project owner,
-who reports successful two-way sync, conflict handling and deletion tests.
-Device models and Android versions are not published yet.
+Stage 6 synchronization was previously tested by the project owner (reported successful two-way sync, conflict handling, and deletion-handling flows). No new physical-device smoke test was run in this release-prep audit session. A Samsung SM-G930V (Android 8.0) was detected via ADB, but no device sync/transfer test was executed.
+
+**Release safety note:** Android-side absence is fail-closed (no desktop deletion from missing SAF listing). Android-originated deletion propagation remains deferred.
 
 ## CI
 

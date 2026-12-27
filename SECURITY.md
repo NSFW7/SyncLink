@@ -12,17 +12,17 @@ backups of important files.
 
 **Do not open a public issue for security vulnerabilities.**
 
-Preferred channel (once the repository is public): GitHub's private
-vulnerability reporting (**Security → Report a vulnerability**). Until that is
-enabled, contact the project maintainer through the repository owner's
-preferred private channel and clearly mark the report as a security issue.
-Do not invent or guess a security email address — none is published yet; the
-maintainer will confirm the reporting contact before publication (see
-`docs/GITHUB_PUBLICATION_CHECKLIST.md`).
+Please report vulnerabilities privately using GitHub's private vulnerability
+reporting for this repository: go to the repository's **Security** tab and
+select **Report a vulnerability**. This keeps the report private while it is
+reviewed.
 
 Please include: affected component (desktop/Android/protocol), reproduction
 steps, impact, and suggested fix if you have one. Reports are handled on a
 best-effort basis by the maintainer.
+
+Do not publicly disclose vulnerability details until a fix or mitigation is
+available, or the maintainer confirms disclosure is appropriate.
 
 ## What SyncLink does to protect you
 

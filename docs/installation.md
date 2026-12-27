@@ -60,7 +60,8 @@ Notes:
 - Do not set `org.gradle.java.home` in the committed `gradle.properties`;
   point `JAVA_HOME` at a JDK 17 locally instead.
 - The debug APK is signed with the standard Android debug key. It is for
-  development/testing only — see [Releasing](#releasing) below.
+  development/testing only.
+- Release signing is intentionally not configured in-repo: if no untracked `android/keystore.properties` / `SYNCLINK_KEYSTORE_*` credentials are provided, release remains unsigned. Do not commit keystores or secrets.
 
 ## Running the desktop service
 

@@ -2,8 +2,10 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="12dp"
-    android:orientation="vertical">
+    android:layout_marginTop="10dp"
+    android:background="@color/surface_card_alt"
+    android:orientation="vertical"
+    android:padding="12dp">
 
     <TextView
         android:id="@+id/transferFileName"
@@ -52,6 +54,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:minHeight="48dp"
             android:minWidth="0dp"
             android:text="@string/cancel_transfer"
             android:textColor="@color/status_error"
@@ -64,6 +67,7 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
+            android:minHeight="48dp"
             android:minWidth="0dp"
             android:text="@string/retry_transfer"
             android:visibility="gone" />

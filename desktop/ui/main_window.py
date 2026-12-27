@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QThread, QTimer, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QStackedWidget,
     QStatusBar,
     QVBoxLayout,
@@ -75,41 +76,68 @@ class MainWindow(QMainWindow):
 
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(236)
+        sidebar.setMinimumWidth(248)
+        sidebar.setMaximumWidth(292)
+        sidebar.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
         side_layout = QVBoxLayout(sidebar)
-        side_layout.setContentsMargins(20, 24, 16, 20)
+        side_layout.setContentsMargins(20, 24, 20, 20)
         side_layout.setSpacing(8)
+
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(12)
+        mark = QLabel("⇄")
+        mark.setObjectName("brandMark")
+        mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mark.setToolTip(APP_NAME)
+        brand_text = QVBoxLayout()
+        brand_text.setSpacing(2)
         brand = QLabel(APP_NAME)
         brand.setObjectName("brand")
         tagline = QLabel(TAGLINE.upper())
         tagline.setObjectName("tagline")
-        side_layout.addWidget(brand)
-        side_layout.addWidget(tagline)
-        side_layout.addSpacing(28)
+        tagline.setWordWrap(True)
+        brand_text.addWidget(brand)
+        brand_text.addWidget(tagline)
+        brand_row.addWidget(mark, 0, Qt.AlignmentFlag.AlignTop)
+        brand_row.addLayout(brand_text, 1)
+        side_layout.addLayout(brand_row)
+
+        side_layout.addSpacing(22)
+        nav_label = QLabel("NAVIGATION")
+        nav_label.setObjectName("sidebarSection")
+        side_layout.addWidget(nav_label)
+
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.pages: list[QWidget] = []
-        for index, (label, page_cls) in enumerate(
-            (
-                ("Home", HomePage),
-                ("Folders", FoldersPage),
-                ("History", HistoryPage),
-                ("Settings", SettingsPage),
-                ("Devices", DevicesPage),
-            )
-        ):
-            button = QPushButton(label)
+        nav_items = (
+            ("Home", "⌂", HomePage),
+            ("Folders", "▣", FoldersPage),
+            ("History", "◷", HistoryPage),
+            ("Settings", "⚙", SettingsPage),
+            ("Devices", "◈", DevicesPage),
+        )
+        for index, (label, icon, page_cls) in enumerate(nav_items):
+            button = QPushButton(f"{icon}   {label}")
             button.setObjectName("nav")
             button.setCheckable(True)
             button.setChecked(index == 0)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setMinimumHeight(42)
+            button.setToolTip(f"Open {label}")
             self.nav_group.addButton(button, index)
             button.clicked.connect(lambda checked=False, i=index: self._navigate(i))
             side_layout.addWidget(button)
             self.pages.append(page_cls(self))
         side_layout.addStretch(1)
-        version = QLabel(f"Desktop Core v{VERSION}")
-        version.setObjectName("subtitle")
-        side_layout.addWidget(version)
+
+        meta = QLabel("Local sync · Stage 6")
+        meta.setObjectName("sidebarMeta")
+        side_layout.addWidget(meta)
+        version = QLabel(f"v{VERSION}")
+        version.setObjectName("versionPill")
+        version.setToolTip(f"{APP_NAME} desktop v{VERSION}")
+        side_layout.addWidget(version, 0, Qt.AlignmentFlag.AlignLeft)
         root_layout.addWidget(sidebar)
 
         self.stack = QStackedWidget()
@@ -137,7 +165,9 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._periodic_refresh)
         self.timer.start(2000)
-        self.statusBar().showMessage("Ready — offline-first synchronization")
+        status = self.statusBar()
+        status.setSizeGripEnabled(False)
+        status.showMessage(f"Ready · SyncLink v{VERSION} · Offline-first synchronization")
 
     # ------------------------------------------------------------------ actions
     def _navigate(self, index: int) -> None:

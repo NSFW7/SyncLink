@@ -1,10 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="surface_light">#0F1724</color>
-    <color name="surface_card">#162233</color>
-    <color name="surface_card_alt">#1B2A3E</color>
+    <!-- Brand / semantic palette (Dark) - Calm Utility / Trusted Local Sync -->
+    <color name="brand_navy">#0A192B</color>
+    <color name="brand_navy_dark">#071321</color>
+    <color name="brand_blue">#5A9BFF</color>
+    <color name="brand_blue_soft">#1B3350</color>
+
+    <color name="color_primary">@color/brand_blue</color>
+    <color name="color_on_primary">#08203D</color>
+    <color name="color_primary_container">#1A3657</color>
+    <color name="color_on_primary_container">#D8E8FF</color>
+
+    <color name="color_secondary">#8FC0FF</color>
+    <color name="color_on_secondary">#0A223A</color>
+    <color name="color_secondary_container">#1C344D</color>
+    <color name="color_on_secondary_container">#D7E8FA</color>
+
+    <color name="surface_main">#0C1520</color>
+    <color name="surface_light">#0C1520</color>
+    <color name="surface_card">#152233</color>
+    <color name="surface_elevated">#1A2A3D</color>
+    <color name="surface_card_alt">#1B2C40</color>
+
     <color name="text_primary">#EDF3FA</color>
-    <color name="text_secondary">#A9B7C9</color>
-    <color name="divider">#2A3A50</color>
-    <color name="brand_blue_soft">#20324A</color>
+    <color name="text_secondary">#A9B9CC</color>
+    <color name="text_on_brand">#FFFFFF</color>
+    <color name="text_on_brand_muted">#D7E5F7</color>
+
+    <color name="outline">#3A4E65</color>
+    <color name="divider">#2A3C52</color>
+
+    <color name="status_connected">#44C98A</color>
+    <color name="status_connecting">#F0B24A</color>
+    <color name="status_disconnected">#8D9CAD</color>
+    <color name="status_error">#F0716D</color>
+    <color name="status_success">@color/status_connected</color>
+    <color name="status_warning">@color/status_connecting</color>
+    <color name="status_danger">@color/status_error</color>
+
+    <color name="state_disabled_fg">#708095</color>
+    <color name="state_disabled_bg">#243346</color>
+
+    <color name="white">#FFFFFF</color>
 </resources>
